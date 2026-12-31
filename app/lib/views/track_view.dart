@@ -6,12 +6,133 @@ import '../data/blue_modes.dart';
 import '../data/det_kinds.dart';
 import '../data/follow.dart';
 import '../data/model.dart';
-import '../data/steady.dart' show clockNow;
 import '../data/wardrive.dart';
 import '../main.dart';
 import '../theme.dart';
 import 'common.dart';
-import 'follow_view.dart' show setFollowMine;
+import 'follow_view.dart' show setFollowMine, setKnownDevice;
+
+/// Unified row for the All Signals list: combines wardrive devices, detections, and alerts.
+class SignalEntry {
+  const SignalEntry({
+    required this.mac,
+    required this.title,
+    required this.last,
+    required this.isWifi,
+    required this.dom,
+    this.rssi,
+    this.alertLabel,
+    this.alertColor,
+    this.hasAlert = false,
+  });
+
+  final String mac;
+  final String title;
+  final double last;
+  final bool isWifi;
+  final String dom;
+  final int? rssi;
+  final String? alertLabel;
+  final Color? alertColor;
+  final bool hasAlert;
+}
+
+/// Meta icon, color, and short label for an [Alert].
+(IconData, Color, String) alertMetaOf(Alert a) {
+  if (a.follow != null) return (Ph.warning, C.red, 'Following you');
+  if (a.stay != null) return (Ph.clockCountdown, C.amber, 'Staying around');
+  if (a.watch != null) return (Ph.flag, C.amber, a.watch!);
+  return switch (a.kind?.kind) {
+    DetKind.flock => (Ph.videoCamera, C.red, a.kind!.what),
+    DetKind.police => (Ph.shieldWarning, C.amber, a.kind!.what),
+    DetKind.glasses => (Ph.eyeglasses, C.violet, a.kind!.what),
+    DetKind.tracker => (Ph.tag, C.orange, a.kind!.what),
+    DetKind.drone => (Ph.drone, C.sky, a.kind!.what),
+    DetKind.meshtastic => (Ph.broadcast, C.teal, 'Meshtastic'),
+    DetKind.person => (Ph.user, C.person, 'Presence'),
+    DetKind.sensor => (Ph.cpu, C.cyan, a.kind!.what),
+    null => (Ph.broadcast, C.accent, a.det.type.isEmpty ? 'Signature hit' : a.det.type),
+  };
+}
+
+/// Merges [Wardrive.devices], [Model.alerts], and [Model.targets] by uppercase MAC so every alert
+/// appears in All Signals even if no matching WD packet was logged.
+List<SignalEntry> mergedSignals(Model m, Wardrive wd) {
+  final byMac = <String, SignalEntry>{};
+  for (final d in wd.devices.values) {
+    final k = d.mac.toUpperCase();
+    byMac[k] = SignalEntry(
+      mac: d.mac,
+      title: d.label,
+      last: d.last,
+      isWifi: d.isWifi,
+      dom: d.isWifi ? 'wifi' : 'ble',
+      rssi: d.rssi,
+    );
+  }
+  for (final t in m.targets.values) {
+    final k = t.mac.toUpperCase();
+    final dom = t.dom.toLowerCase();
+    final isWifi = dom == 'wifi' || dom == 'wlan';
+    final cur = byMac[k];
+    if (cur == null) {
+      byMac[k] = SignalEntry(
+        mac: t.mac,
+        title: deviceTitle(t.mac, t.descr.isNotEmpty ? t.descr : t.name),
+        last: t.last,
+        isWifi: isWifi,
+        dom: dom.isEmpty ? 'ble' : dom,
+        rssi: t.best,
+      );
+    } else if (t.last > cur.last) {
+      byMac[k] = SignalEntry(
+        mac: cur.mac,
+        title: cur.title,
+        last: t.last,
+        isWifi: cur.isWifi,
+        dom: cur.dom,
+        rssi: cur.rssi ?? t.best,
+        alertLabel: cur.alertLabel,
+        alertColor: cur.alertColor,
+        hasAlert: cur.hasAlert,
+      );
+    }
+  }
+  for (final a in m.alerts) {
+    final d = a.det;
+    final k = d.mac.toUpperCase();
+    final (_, color, label) = alertMetaOf(a);
+    final cur = byMac[k];
+    final dom = d.dom.toLowerCase();
+    final isWifi = cur?.isWifi ?? (dom == 'wifi' || dom == 'wlan');
+    if (cur == null) {
+      byMac[k] = SignalEntry(
+        mac: d.mac,
+        title: deviceTitle(d.mac, d.descr),
+        last: d.ts,
+        isWifi: isWifi,
+        dom: dom.isEmpty ? 'ble' : dom,
+        rssi: d.rssi,
+        alertLabel: label,
+        alertColor: color,
+        hasAlert: true,
+      );
+    } else {
+      byMac[k] = SignalEntry(
+        mac: cur.mac,
+        title: cur.title.isEmpty ? deviceTitle(d.mac, d.descr) : cur.title,
+        last: d.ts > cur.last ? d.ts : cur.last,
+        isWifi: cur.isWifi,
+        dom: cur.dom,
+        rssi: d.ts >= cur.last ? (d.rssi ?? cur.rssi) : (cur.rssi ?? d.rssi),
+        alertLabel: cur.alertLabel ?? label,
+        alertColor: cur.alertColor ?? color,
+        hasAlert: true,
+      );
+    }
+  }
+  return byMac.values.toList()..sort((a, b) => b.last.compareTo(a.last));
+}
 
 /// Tab 0: Unified Tracking screen — alerts + GPS-tagged RF logging in one task.
 class TrackView extends StatefulWidget {
@@ -22,8 +143,8 @@ class TrackView extends StatefulWidget {
 }
 
 class _TrackViewState extends State<TrackView> {
-  int _seg = 0; // 0 Alerts, 1 All Logged
-  String _loggedFilter = 'all'; // all | wifi | ble
+  int _seg = 0; // 0 Alerts, 1 All Signals
+  String _signalFilter = 'all'; // all | alerts | wifi | ble
   final _search = TextEditingController();
   bool _busy = false;
 
@@ -97,44 +218,54 @@ class _TrackViewState extends State<TrackView> {
     final m = App.I.m;
     final s = App.I.s;
     m.toggleMute(mac);
-    s.muted = m.muted;
+    s.muted = Set<String>.from(m.muted);
     s.save();
     m.toast(m.muted.contains(mac.toUpperCase()) ? 'Muted $mac' : 'Unmuted $mac');
-  }
-
-  (IconData, Color, String) _alertMeta(Alert a) {
-    if (a.follow != null) return (Ph.warning, C.red, 'Following you');
-    if (a.stay != null) return (Ph.clockCountdown, C.amber, 'Staying around');
-    if (a.watch != null) return (Ph.flag, C.amber, a.watch!);
-    return switch (a.kind?.kind) {
-      DetKind.flock => (Ph.videoCamera, C.red, a.kind!.what),
-      DetKind.police => (Ph.shieldWarning, C.amber, a.kind!.what),
-      DetKind.glasses => (Ph.eyeglasses, C.violet, a.kind!.what),
-      DetKind.tracker => (Ph.tag, C.orange, a.kind!.what),
-      DetKind.drone => (Ph.drone, C.sky, a.kind!.what),
-      DetKind.meshtastic => (Ph.broadcast, C.teal, 'Meshtastic'),
-      DetKind.person => (Ph.user, C.person, 'Presence'),
-      DetKind.sensor => (Ph.cpu, C.cyan, a.kind!.what),
-      null => (Ph.broadcast, C.accent, a.det.type.isEmpty ? 'Signature hit' : a.det.type),
-    };
   }
 
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
-      listenable: Listenable.merge([App.I.m, Board.I, Wardrive.I, FollowLog.I]),
+      listenable: Listenable.merge([App.I.m, Board.I, Wardrive.I, FollowLog.I, App.I.s]),
       builder: (context, _) {
         final m = App.I.m;
+        final s = App.I.s;
         final b = Board.I;
         final wd = Wardrive.I;
         final connected = b.attached;
         final tracking = b.isTracking;
         final via = App.I.onCable ? 'USB' : 'Bluetooth';
         final followers = FollowLog.I.followingSince(clockNow() - 3600);
+        final signals = mergedSignals(m, wd);
 
         return Column(
           children: [
-            _trackingCard(connected, tracking, via, b, m, wd),
+            _trackingCard(connected, tracking, via, b, m, signals.length),
+            if (s.quickSilence)
+              Panel(
+                edge: C.red,
+                margin: const EdgeInsets.fromLTRB(16, 4, 16, 0),
+                padding: EdgeInsets.zero,
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(4),
+                  onTap: () => unawaited(setQuickSilence(false)),
+                  child: const Padding(
+                    padding: EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+                    child: Row(
+                      children: [
+                        Icon(Ph.speakerSlash, size: 16, color: C.red),
+                        SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            'Silenced — phone alerts & board buzzer are muted. Tap to unmute.',
+                            style: TextStyle(fontFamily: sans, color: C.text, fontSize: 12.5, fontWeight: FontWeight.w500),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
             if (followers.isNotEmpty) _followBanner(followers.last.$1, followers.last.$2),
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
@@ -143,18 +274,18 @@ class _TrackViewState extends State<TrackView> {
                 onChanged: (v) => setState(() => _seg = v),
                 items: [
                   (0, 'Alerts (${m.alerts.length})'),
-                  (1, 'All Logged (${wd.devices.length})'),
+                  (1, 'All Signals (${signals.length})'),
                 ],
               ),
             ),
-            Expanded(child: _seg == 0 ? _alertsList(m) : _loggedList(wd)),
+            Expanded(child: _seg == 0 ? _alertsList(m, wd) : _signalsList(signals, wd)),
           ],
         );
       },
     );
   }
 
-  Widget _trackingCard(bool connected, bool tracking, String via, Board b, Model m, Wardrive wd) {
+  Widget _trackingCard(bool connected, bool tracking, String via, Board b, Model m, int signalCount) {
     if (!connected) {
       return Panel(
         margin: const EdgeInsets.fromLTRB(16, 12, 16, 4),
@@ -230,7 +361,7 @@ class _TrackViewState extends State<TrackView> {
               children: [
                 Expanded(child: _stat('Alerts', '${m.alerts.length}', null)),
                 const VerticalDivider(width: 1, color: C.line),
-                Expanded(child: _stat('Logged', '${wd.devices.length}', null)),
+                Expanded(child: _stat('Signals', '$signalCount', null)),
                 const VerticalDivider(width: 1, color: C.line),
                 Expanded(
                   child: InkWell(
@@ -284,9 +415,22 @@ class _TrackViewState extends State<TrackView> {
             ],
           ),
           const SizedBox(height: 10),
+          Btn('Show on Map', icon: Ph.mapPin, kind: BtnKind.tonal, color: C.red, expand: true, onTap: () => liteTab.value = 1),
+          const SizedBox(height: 6),
           Row(
             children: [
-              Expanded(child: Btn('Show on Map', icon: Ph.mapPin, kind: BtnKind.tonal, color: C.red, onTap: () => liteTab.value = 1)),
+              Expanded(
+                child: Btn(
+                  'Known',
+                  icon: Ph.shieldCheck,
+                  kind: BtnKind.ghost,
+                  color: C.teal,
+                  onTap: () {
+                    setKnownDevice(r.mac, true);
+                    App.I.m.toast('Marked ${r.mac} as known');
+                  },
+                ),
+              ),
               const SizedBox(width: 8),
               Expanded(
                 child: Btn(
@@ -307,7 +451,8 @@ class _TrackViewState extends State<TrackView> {
     );
   }
 
-  Widget _alertsList(Model m) {
+  Widget _alertsList(Model m, Wardrive wd) {
+    final s = App.I.s;
     if (m.alerts.isEmpty) {
       return const Center(
         child: Padding(
@@ -323,8 +468,11 @@ class _TrackViewState extends State<TrackView> {
       itemBuilder: (context, i) {
         final a = m.alerts[i];
         final d = a.det;
-        final (icon, color, what) = _alertMeta(a);
-        final muted = m.muted.contains(d.mac.toUpperCase());
+        final k = d.mac.toUpperCase();
+        final (icon, color, what) = alertMetaOf(a);
+        final muted = m.muted.contains(k);
+        final known = s.knownDevices.contains(k);
+        final mine = s.followMine.contains(k);
         return InkWell(
           onTap: () => openDevice(context, d.mac),
           child: Padding(
@@ -337,24 +485,26 @@ class _TrackViewState extends State<TrackView> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(
-                        deviceTitle(d.mac, d.descr),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(fontFamily: sans, color: muted ? C.muted : C.text, fontSize: 14.5, fontWeight: FontWeight.w500),
-                      ),
-                      const SizedBox(height: 2),
                       Row(
                         children: [
-                          Flexible(
+                          Expanded(
                             child: Text(
-                              '$what · ${d.rssi != null ? '${d.rssi} dBm · ' : ''}${ago(d.ts)}',
+                              deviceTitle(d.mac, d.descr),
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
-                              style: T.meta,
+                              style: TextStyle(fontFamily: sans, color: muted ? C.muted : C.text, fontSize: 14.5, fontWeight: FontWeight.w500),
                             ),
                           ),
+                          if (mine) ...[const SizedBox(width: 6), const Tag('Mine', color: C.green)],
+                          if (known) ...[const SizedBox(width: 6), const Tag('Known', color: C.teal)],
                         ],
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        '$what · ${d.rssi != null ? '${d.rssi} dBm · ' : ''}${ago(d.ts)}',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: T.meta,
                       ),
                     ],
                   ),
@@ -372,85 +522,102 @@ class _TrackViewState extends State<TrackView> {
     );
   }
 
-  Widget _loggedList(Wardrive wd) {
+  Widget _signalsList(List<SignalEntry> signals, Wardrive wd) {
+    final s = App.I.s;
     final q = _search.text.trim().toLowerCase();
-    final all = wd.devices.values.where((d) {
-      if (_loggedFilter == 'wifi' && !d.isWifi) return false;
-      if (_loggedFilter == 'ble' && d.isWifi) return false;
+    final filtered = signals.where((e) {
+      if (_signalFilter == 'alerts' && !e.hasAlert) return false;
+      if (_signalFilter == 'wifi' && !e.isWifi) return false;
+      if (_signalFilter == 'ble' && e.isWifi) return false;
       if (q.isEmpty) return true;
-      return d.label.toLowerCase().contains(q) || d.mac.toLowerCase().contains(q) || d.maker.toLowerCase().contains(q);
-    }).toList()
-      ..sort((a, b) => b.last.compareTo(a.last));
+      final maker = wd.devices[e.mac.toUpperCase()]?.maker ?? '';
+      return e.title.toLowerCase().contains(q) ||
+          e.mac.toLowerCase().contains(q) ||
+          maker.toLowerCase().contains(q) ||
+          (e.alertLabel?.toLowerCase().contains(q) ?? false);
+    }).toList();
 
     return Column(
       children: [
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-          child: Row(
-            children: [
-              Expanded(
-                child: TextField(
-                  controller: _search,
-                  onChanged: (_) => setState(() {}),
-                  decoration: InputDecoration(
-                    hintText: 'Filter name, maker, or MAC',
-                    prefixIcon: const Icon(Ph.magnifyingGlass, size: 16, color: C.muted),
-                    suffixIcon: _search.text.isEmpty
-                        ? null
-                        : IconButton(
-                            icon: const Icon(Ph.x, size: 15, color: C.muted),
-                            onPressed: () {
-                              _search.clear();
-                              setState(() {});
-                            },
-                          ),
-                  ),
-                ),
-              ),
-            ],
+          child: TextField(
+            controller: _search,
+            onChanged: (_) => setState(() {}),
+            decoration: InputDecoration(
+              hintText: 'Filter name, maker, alert, or MAC',
+              prefixIcon: const Icon(Ph.magnifyingGlass, size: 16, color: C.muted),
+              suffixIcon: _search.text.isEmpty
+                  ? null
+                  : IconButton(
+                      icon: const Icon(Ph.x, size: 15, color: C.muted),
+                      onPressed: () {
+                        _search.clear();
+                        setState(() {});
+                      },
+                    ),
+            ),
           ),
         ),
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-          child: Row(
-            children: [
-              Chip2('All', on: _loggedFilter == 'all', onTap: () => setState(() => _loggedFilter = 'all')),
-              const SizedBox(width: 6),
-              Chip2('Wi-Fi', icon: Ph.wifiHigh, on: _loggedFilter == 'wifi', onTap: () => setState(() => _loggedFilter = 'wifi')),
-              const SizedBox(width: 6),
-              Chip2('BLE', icon: Ph.bluetooth, on: _loggedFilter == 'ble', onTap: () => setState(() => _loggedFilter = 'ble')),
-            ],
+          child: SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              children: [
+                Chip2('All', on: _signalFilter == 'all', onTap: () => setState(() => _signalFilter = 'all')),
+                const SizedBox(width: 6),
+                Chip2('Alerts', icon: Ph.warning, color: C.amber, on: _signalFilter == 'alerts', onTap: () => setState(() => _signalFilter = 'alerts')),
+                const SizedBox(width: 6),
+                Chip2('Wi-Fi', icon: Ph.wifiHigh, on: _signalFilter == 'wifi', onTap: () => setState(() => _signalFilter = 'wifi')),
+                const SizedBox(width: 6),
+                Chip2('BLE', icon: Ph.bluetooth, on: _signalFilter == 'ble', onTap: () => setState(() => _signalFilter = 'ble')),
+              ],
+            ),
           ),
         ),
         Expanded(
-          child: all.isEmpty
-              ? const Center(child: Empty('Nothing logged yet', body: 'Nearby Wi-Fi and Bluetooth devices appear here as you track.', icon: Ph.listBullets, color: C.muted))
+          child: filtered.isEmpty
+              ? const Center(child: Empty('No signals yet', body: 'Nearby Wi-Fi, Bluetooth devices, and alerts appear here as you track.', icon: Ph.listBullets, color: C.muted))
               : ListView.separated(
                   padding: const EdgeInsets.only(bottom: 24),
-                  itemCount: all.length,
+                  itemCount: filtered.length,
                   separatorBuilder: (_, _) => const Divider(indent: 64, color: C.line),
                   itemBuilder: (context, i) {
-                    final d = all[i];
-                    final col = d.isWifi ? C.sky : C.violet;
+                    final e = filtered[i];
+                    final k = e.mac.toUpperCase();
+                    final known = s.knownDevices.contains(k);
+                    final mine = s.followMine.contains(k);
+                    final col = e.alertColor ?? (e.isWifi ? C.sky : C.violet);
                     return InkWell(
-                      onTap: () => openDevice(context, d.mac),
+                      onTap: () => openDevice(context, e.mac),
                       child: Padding(
                         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
                         child: Row(
                           children: [
-                            IconTile(d.isWifi ? Ph.wifiHigh : Ph.bluetooth, col, size: 34),
+                            IconTile(e.isWifi ? Ph.wifiHigh : Ph.bluetooth, col, size: 34),
                             const SizedBox(width: 12),
                             Expanded(
                               child: Column(
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
-                                  Text(d.label, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontFamily: sans, color: C.text, fontSize: 14, fontWeight: FontWeight.w500)),
-                                  const SizedBox(height: 2),
-                                  Text('${d.mac} · ${ago(d.last)}', maxLines: 1, overflow: TextOverflow.ellipsis, style: T.code.copyWith(fontSize: 11.5)),
+                                  Text(e.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontFamily: sans, color: C.text, fontSize: 14, fontWeight: FontWeight.w500)),
+                                  const SizedBox(height: 3),
+                                  Wrap(
+                                    spacing: 6,
+                                    runSpacing: 4,
+                                    crossAxisAlignment: WrapCrossAlignment.center,
+                                    children: [
+                                      Text('${e.mac} · ${ago(e.last)}', style: T.code.copyWith(fontSize: 11.5)),
+                                      if (e.hasAlert && e.alertLabel != null) Tag(e.alertLabel!, color: e.alertColor ?? C.amber),
+                                      if (mine) const Tag('Mine', color: C.green),
+                                      if (known) const Tag('Known', color: C.teal),
+                                    ],
+                                  ),
                                 ],
                               ),
                             ),
-                            if (d.rssi != null) Text('${d.rssi} dBm', style: T.code.copyWith(color: C.rssi(d.rssi))),
+                            if (e.rssi != null) Text('${e.rssi} dBm', style: T.code.copyWith(color: C.rssi(e.rssi))),
                           ],
                         ),
                       ),

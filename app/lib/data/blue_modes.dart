@@ -613,6 +613,8 @@ class Board extends ChangeNotifier {
 
   String get modeLabel => modeName(modeId);
   bool get attached => _b != null;
+  Stream<ConsoleLine>? get consoleStream => _b?.console.stream;
+  String get transportLabel => _b?.label ?? '';
 
   /// The time on this board's clock (s): the wall's, unless a test gave it its own.
   double get now => _clock();

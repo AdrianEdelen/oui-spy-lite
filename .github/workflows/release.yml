@@ -7,19 +7,28 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Release tag to build/publish (e.g. v0.1.0)'
+        description: 'Release tag to build/publish (e.g. v0.1.1)'
         required: true
+        type: string
+      ref:
+        description: 'Optional git ref/tag to checkout (defaults to current ref)'
+        required: false
+        default: ''
         type: string
 
 permissions:
   contents: write
 
 jobs:
-  release:
-    name: Build Firmware + APKs & Publish Release
+  firmware:
+    name: Build & Validate Firmware
     runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.meta.outputs.tag }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.ref != '' && inputs.ref || github.ref }}
 
       - name: Resolve release tag
         id: meta
@@ -67,6 +76,49 @@ jobs:
         env:
           TAG: ${{ steps.meta.outputs.tag }}
         run: python3 tools/sync_firmware.py --tag "$TAG"
+
+      - name: Run OUI-SPY Doctor CLI tests (if present)
+        run: |
+          if [ -f tools/test_ouispy_doctor.py ]; then
+            python3 tools/test_ouispy_doctor.py
+          fi
+
+      - name: Upload firmware bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: firmware-bundle
+          if-no-files-found: error
+          retention-days: 1
+          path: |
+            dist/ouispyblue-lite.bin
+            dist/firmware-manifest.json
+            app/assets/firmware/ouispyblue.bin
+            app/assets/firmware/manifest.json
+
+  release:
+    name: Build APKs & Publish Release
+    needs: firmware
+    runs-on: ubuntu-latest
+    steps:
+      - name: Free runner disk space
+        run: |
+          df -h
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup /usr/local/share/boost /usr/local/lib/android/sdk/ndk /opt/hostedtoolcache/CodeQL
+          df -h
+
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.ref != '' && inputs.ref || github.ref }}
+
+      - name: Download firmware bundle
+        uses: actions/download-artifact@v4
+        with:
+          name: firmware-bundle
+          path: .
+
+      - name: Verify firmware artifact paths
+        run: |
+          ls -la dist/ouispyblue-lite.bin dist/firmware-manifest.json app/assets/firmware/ouispyblue.bin app/assets/firmware/manifest.json
 
       - uses: actions/setup-java@v4
         with:
@@ -141,7 +193,7 @@ jobs:
       - name: Publish GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAG: ${{ steps.meta.outputs.tag }}
+          TAG: ${{ needs.firmware.outputs.tag }}
         run: |
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" --clobber \

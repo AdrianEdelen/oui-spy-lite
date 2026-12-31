@@ -14,7 +14,8 @@ import '../main.dart';
 import '../theme.dart';
 import 'common.dart';
 import 'console_view.dart';
-import 'follow_view.dart' show FollowSettings, setFollowMine;
+import 'doctor_view.dart';
+import 'follow_view.dart' show FollowSettings, setFollowMine, setKnownDevice;
 import 'lite_firmware_view.dart';
 import 'node_filters_view.dart' show openSignatures;
 import 'pairing_pin.dart';
@@ -58,6 +59,12 @@ class _LiteSettingsViewState extends State<LiteSettingsView> {
     final b = Board.I;
     final nextBuz = buzzer ?? b.buzzerOn ?? true;
     final nextLed = led ?? b.ledOn ?? true;
+    if (buzzer == true && s.quickSilence) {
+      s.quickSilence = false;
+      s.preSilenceBoardBuzzer = null;
+      App.I.m.setMuteAll(false);
+      unawaited(s.save());
+    }
     await b.setAudio(buzzer: nextBuz, led: nextLed);
   }
 
@@ -149,9 +156,10 @@ class _LiteSettingsViewState extends State<LiteSettingsView> {
       context: context,
       builder: (c) => StatefulBuilder(
         builder: (c, setSheet) => ListenableBuilder(
-          listenable: App.I.m,
+          listenable: Listenable.merge([App.I.m, s]),
           builder: (c, _) {
             final muted = App.I.m.muted.toList()..sort();
+            final known = s.knownDevices.toList()..sort();
             final mine = s.followMine.toList()..sort();
             return SafeArea(
               child: ListView(
@@ -174,11 +182,33 @@ class _LiteSettingsViewState extends State<LiteSettingsView> {
                         trailing: TextButton(
                           onPressed: () {
                             App.I.m.toggleMute(mac);
-                            s.muted = App.I.m.muted;
+                            s.muted = Set<String>.from(App.I.m.muted);
                             s.save();
                             setSheet(() {});
                           },
                           child: const Text('Unmute'),
+                        ),
+                      ),
+                  const Divider(height: 24, color: C.line),
+                  const Text('Known devices (friends / ignored)', style: T.label),
+                  const SizedBox(height: 6),
+                  if (known.isEmpty)
+                    const Padding(
+                      padding: EdgeInsets.symmetric(vertical: 8),
+                      child: Text('No devices marked as known.', style: T.meta),
+                    )
+                  else
+                    for (final mac in known)
+                      ListTile(
+                        contentPadding: EdgeInsets.zero,
+                        title: Text(deviceTitle(mac)),
+                        subtitle: Text(mac, style: T.code),
+                        trailing: TextButton(
+                          onPressed: () {
+                            setKnownDevice(mac, false);
+                            setSheet(() {});
+                          },
+                          child: const Text('Remove'),
                         ),
                       ),
                   const Divider(height: 24, color: C.line),
@@ -475,8 +505,8 @@ class _LiteSettingsViewState extends State<LiteSettingsView> {
                 Tile(
                   icon: Ph.bellSlash,
                   color: C.muted,
-                  title: 'Muted & My Devices',
-                  subtitle: Text('${App.I.m.muted.length} muted · ${s.followMine.length} yours', style: T.meta),
+                  title: 'Muted, Known & My Devices',
+                  subtitle: Text('${App.I.m.muted.length} muted · ${s.knownDevices.length} known · ${s.followMine.length} yours', style: T.meta),
                   onTap: _openMutedSheet,
                 ),
                 Tile(
@@ -547,6 +577,15 @@ class _LiteSettingsViewState extends State<LiteSettingsView> {
                   ),
                   trailing: Tag('Update', color: C.accent),
                   onTap: _openFirmware,
+                ),
+                Tile(
+                  icon: Ph.firstAid,
+                  color: C.accent,
+                  title: 'OUI-SPY Doctor',
+                  subtitle: const Text('Run health checks, RF intake, buzzer & LED tests', style: T.meta),
+                  onTap: () => Navigator.of(context).push(
+                    MaterialPageRoute(builder: (_) => const DoctorView()),
+                  ),
                 ),
                 Tile(
                   icon: Ph.lightbulb,

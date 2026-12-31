@@ -73,7 +73,6 @@ import 'data/recon_gps.dart';
 import 'data/sync.dart';
 import 'data/wardrive.dart';
 import 'data/watch.dart';
-import 'header_ink.dart';
 import 'car_pace.dart';
 import 'theme.dart';
 import 'views/search_view.dart';
@@ -83,7 +82,7 @@ import 'views/common.dart' show agoText;
 import 'views/map_view.dart';
 import 'views/pin_box.dart';
 import 'views/sdr_view.dart';
-import 'views/theme_picker.dart' show askReconTheme, followReconTheme, stepAppTheme;
+import 'views/theme_picker.dart' show askReconTheme, followReconTheme;
 import 'views/shown.dart';
 import 'views/follow_view.dart' show wireFollow;
 import 'views/air_map.dart' show AirFeed;
@@ -325,6 +324,9 @@ class App {
           // shares all it holds (recon_sync.dart)
           Future.delayed(const Duration(milliseconds: 1500), () async {
             await Board.I.probe();
+            if (s.quickSilence && Board.I.attached && Board.I.buzzerOn != false) {
+              unawaited(Board.I.setAudio(buzzer: false, led: Board.I.ledOn ?? true));
+            }
             if (identical(usb, u)) unawaited(ReconSync.I.linked(u));
           });
         } else if (boards.isEmpty && usb != null) {
@@ -355,6 +357,9 @@ class App {
             if (usb == null && identical(ble, b)) {
               Future.delayed(const Duration(milliseconds: 150), () async {
                 await Board.I.probe();
+                if (s.quickSilence && Board.I.attached && Board.I.buzzerOn != false) {
+                  unawaited(Board.I.setAudio(buzzer: false, led: Board.I.ledOn ?? true));
+                }
                 // MCP's switches, asked after every reconnect: they may have changed on the
                 // Recon's own screen meanwhile (a Recon first heard asks in Board.onRecon); and
                 // whether it has `mcp json` asked afresh (a reconnect can be new firmware); the
@@ -540,6 +545,33 @@ void _linuxLetGoAtExit() {
   }
 }
 
+/// Quick Silence toggle: persists across restarts, mutes all phone notifications/sounds,
+/// and silences (or restores) the connected board's hardware buzzer.
+Future<void> setQuickSilence(bool silent) async {
+  final s = App.I.s;
+  final m = App.I.m;
+  final b = Board.I;
+  if (silent) {
+    if (!s.quickSilence && b.attached && b.buzzerOn != null) {
+      s.preSilenceBoardBuzzer = b.buzzerOn;
+    }
+    s.quickSilence = true;
+    m.setMuteAll(true);
+    if (b.attached) {
+      unawaited(b.setAudio(buzzer: false, led: b.ledOn ?? true));
+    }
+  } else {
+    final restoreBuz = s.preSilenceBoardBuzzer ?? true;
+    s.quickSilence = false;
+    s.preSilenceBoardBuzzer = null;
+    m.setMuteAll(false);
+    if (b.attached) {
+      unawaited(b.setAudio(buzzer: restoreBuz, led: b.ledOn ?? true));
+    }
+  }
+  await s.save();
+}
+
 Future<void> main() async {
   // (Android: a car's radio is asked for as many pictures as its chip can do; a phone as ever)
   defaultTargetPlatform == TargetPlatform.android ? CarBinding.start() : WidgetsFlutterBinding.ensureInitialized();
@@ -563,6 +595,7 @@ Future<void> main() async {
   await AirFeed.I.load();
   await AirFeed.sea.load();
   final m = Model()..muted.addAll(s.muted);
+  m.setMuteAll(s.quickSilence);
   m.droneWindow = s.droneHours == 0 ? const DroneWindow.all() : DroneWindow.hours(s.droneHours);
   final dash = Dashboard(m, s);
   App.I = App._(m, s, dash);
@@ -775,6 +808,9 @@ Future<void> main() async {
   LocalMesh.onSelf = (mesh) => unawaited(ReconFw.I.check(mesh));
   Board.I.onLiteFwReady = () {
     unawaited(Board.I.syncBuzzCatsMask(Board.catMaskFromSettings(App.I.s)));
+    if (App.I.s.quickSilence && Board.I.buzzerOn != false) {
+      unawaited(Board.I.setAudio(buzzer: false, led: Board.I.ledOn ?? true));
+    }
     unawaited(Board.I.send('blescan'));
     unawaited(Board.I.send('det'));
   };
@@ -1056,12 +1092,14 @@ class ReconFrame extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final m = App.I.m;
+    final s = App.I.s;
     return ListenableBuilder(
-      listenable: Listenable.merge([m, Board.I]),
+      listenable: Listenable.merge([m, Board.I, s]),
       builder: (context, _) {
         final b = Board.I;
         final connected = b.attached;
         final tracking = b.isTracking;
+        final silenced = s.quickSilence || m.muteAll;
         final dotColor = tracking ? C.green : (connected ? C.amber : C.muted);
         final statusText = tracking ? 'Tracking' : (connected ? 'Connected' : 'Offline');
 
@@ -1113,11 +1151,39 @@ class ReconFrame extends StatelessWidget {
                     if (trailing != null)
                       trailing!
                     else if (leading == null) ...[
-                      IconButton(
-                        tooltip: m.muteAll ? 'Unmute alerts' : 'Silence all',
-                        icon: Icon(m.muteAll ? Ph.speakerSlash : Ph.speakerHigh, size: 20, color: m.muteAll ? C.red : C.soft),
-                        onPressed: () => m.setMuteAll(!m.muteAll),
-                      ),
+                      if (silenced)
+                        Padding(
+                          padding: const EdgeInsets.only(right: 4),
+                          child: InkWell(
+                            borderRadius: BorderRadius.circular(3),
+                            onTap: () => unawaited(setQuickSilence(false)),
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+                              decoration: BoxDecoration(
+                                color: C.red.withValues(alpha: 0.14),
+                                borderRadius: BorderRadius.circular(3),
+                                border: Border.all(color: C.red.withValues(alpha: 0.65)),
+                              ),
+                              child: const Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Icon(Ph.speakerSlash, size: 15, color: C.red),
+                                  SizedBox(width: 5),
+                                  Text(
+                                    'Silenced',
+                                    style: TextStyle(fontFamily: sans, color: C.red, fontSize: 12, fontWeight: FontWeight.w600),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        )
+                      else
+                        IconButton(
+                          tooltip: 'Silence phone & board',
+                          icon: const Icon(Ph.speakerHigh, size: 20, color: C.soft),
+                          onPressed: () => unawaited(setQuickSilence(true)),
+                        ),
                       Stack(
                         clipBehavior: Clip.none,
                         children: [
@@ -1250,44 +1316,6 @@ Widget _deskCap(double? maxWidth, Widget child) => desktopApp && maxWidth != nul
     ? Align(alignment: Alignment.topCenter, child: ConstrainedBox(constraints: BoxConstraints(maxWidth: maxWidth), child: child))
     : child;
 
-/// The board's own OUI SPY RECON banner (tool/make_title_art.py), cut out of the art
-/// behind it by a black outline: OUI SPY in the theme's title colour (RECON's: the text color),
-/// RECON in its accent, as the Recon's header prints a name and its app; each lit along its
-/// top and shaded at its foot ([HeaderInk.letters]).
-class TitleArt extends StatelessWidget {
-  const TitleArt({super.key, this.width = 168});
-  final double width;
-
-  /// Where OUI SPY ends and RECON starts, across the banner.
-  static const split = 0.545;
-  @override
-  Widget build(BuildContext context) {
-    Widget part(bool name) => ClipRect(
-      clipper: _TitlePart(name),
-      child: ShaderMask(
-        blendMode: BlendMode.modulate,
-        shaderCallback: (r) => HeaderInk.letters(name ? C.title : C.accent).createShader(r),
-        // read once, by the label round both parts
-        child: Image.asset('assets/art/title.png', width: width, filterQuality: FilterQuality.high, excludeFromSemantics: true),
-      ),
-    );
-    return Semantics(
-      label: 'OUI-SPY Recon',
-      child: Stack(children: [part(true), Positioned.fill(child: part(false))]),
-    );
-  }
-}
-
-/// OUI SPY ([name]) or RECON: its side of the banner ([TitleArt.split]).
-class _TitlePart extends CustomClipper<Rect> {
-  const _TitlePart(this.name);
-  final bool name;
-  @override
-  Rect getClip(Size size) => name ? Rect.fromLTRB(0, 0, size.width * TitleArt.split, size.height) : Rect.fromLTRB(size.width * TitleArt.split, 0, size.width, size.height);
-  @override
-  bool shouldReclip(_TitlePart old) => old.name != name;
-}
-
 /// The header's status: what it reads, and its colour (red is down: its dot pulses).
 (String, Color) _status(Model m) {
   // the phone's Bluetooth off, and Bluetooth is the way in: say so, not "Connecting"
@@ -1318,181 +1346,6 @@ class _TitlePart extends CustomClipper<Rect> {
 /// The link is up and the mesh is live (the status reads LIVE).
 /// Live when at least one connection is up with real data from a home that is talking.
 bool isLive(Model m) => m.conns.values.any((c) => c.live);
-
-/// The board's full moon as the live light: lit in the theme's colours when live (a sphere lit
-/// from its upper left, [HeaderInk.moon]), the pale moon's own grey shaded alike when not, its
-/// silkscreen texture kept either way. No glow round it.
-class Moon extends StatelessWidget {
-  const Moon({super.key, required this.size, required this.live});
-  final double size;
-  final bool live;
-  @override
-  Widget build(BuildContext context) => SizedBox(
-    width: size,
-    height: size,
-    child: ShaderMask(
-      blendMode: BlendMode.srcIn,
-      shaderCallback: (r) => HeaderInk.moonShader(r, live: live),
-      // said by the hold round it ([MoonHold]): the theme, and how to step it
-      child: Image.asset('assets/art/moon.png', width: size, height: size, filterQuality: FilterQuality.high, excludeFromSemantics: true),
-    ),
-  );
-}
-
-/// The moon held steps through the Recon's twelve themes, as its bottom button held on its main
-/// menu does: the next one at once, then another every [every] while it is held, each picked as
-/// in Settings > Theme (kept, and on the linked Recon too while the app follows it), a light tick
-/// each step. A tap does nothing, as before. The room round the moon is a finger's ([room]).
-class MoonHold extends StatefulWidget {
-  const MoonHold({super.key, required this.size, required this.child});
-  final double size;
-  final Widget child;
-
-  /// How often the themes step while the moon is held.
-  static const every = Duration(milliseconds: 600);
-
-  /// The square held: the moon, and at least a finger's 48 px.
-  static double room(double size) => math.max(size, 48);
-  @override
-  State<MoonHold> createState() => _MoonHoldState();
-}
-
-class _MoonHoldState extends State<MoonHold> {
-  Timer? _again;
-
-  void _step() {
-    stepAppTheme(App.I.s);
-    unawaited(HapticFeedback.selectionClick());
-  }
-
-  void _hold(LongPressStartDetails _) {
-    _step();
-    _again?.cancel();
-    _again = Timer.periodic(MoonHold.every, (_) => _step());
-  }
-
-  void _let() {
-    _again?.cancel();
-    _again = null;
-  }
-
-  @override
-  void dispose() {
-    _let();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) => Semantics(
-    label: 'Theme ${reconThemes[reconTheme.value].name}',
-    hint: 'Hold the moon to step through the themes',
-    child: GestureDetector(
-      behavior: HitTestBehavior.opaque,
-      onLongPressStart: _hold,
-      onLongPressEnd: (_) => _let(),
-      onLongPressCancel: _let,
-      child: SizedBox.square(dimension: MoonHold.room(widget.size), child: Center(child: widget.child)),
-    ),
-  );
-}
-
-/// An OUI-SPY Recon (not any board) on a live connection: the mountains rise under the moon.
-bool reconLive(Model m) => m.conns.values.any((c) => c.live && c.device == 'recon');
-
-/// The rings radiating out from the moon, behind everything (tool/make_header_art.py), lit by
-/// it: the theme's colours brightest at the moon, darker out where the title and buttons sit
-/// ([HeaderInk.rings]).
-class HeaderArt extends StatelessWidget {
-  const HeaderArt({super.key});
-  @override
-  Widget build(BuildContext context) => IgnorePointer(
-    child: ShaderMask(
-      blendMode: BlendMode.srcIn,
-      // the art is 60 mm wide, the moon at its middle, 13.2 mm down ([_bandCentre])
-      shaderCallback: (r) => HeaderInk.ringShader(Offset(r.width / 2, r.width * 13.2 / 60), r.width / 60),
-      child: Image.asset('assets/art/header.png', width: _hw(context), fit: BoxFit.fitWidth, alignment: Alignment.topCenter, filterQuality: FilterQuality.medium),
-    ),
-  );
-}
-
-/// A desktop's rings: header.png's own (tool/make_header_art.py: from 2.75 mm out every
-/// 0.72 mm, 0.42 mm wide thinning to 0.14 mm, at 55 %), drawn instead of scaled, so on a wide
-/// window they run the header's whole width at the phone's spacing round a moon of the phone's
-/// size; lit like [HeaderArt], brightest at the moon, darker out to the window's edges.
-class DeskRings extends StatelessWidget {
-  const DeskRings({super.key, required this.centre, required this.ppm});
-  final Offset centre; // the moon's centre
-  final double ppm; // px per mm of the art
-  @override
-  Widget build(BuildContext context) => IgnorePointer(
-    child: ShaderMask(
-      blendMode: BlendMode.srcIn,
-      shaderCallback: (r) => HeaderInk.ringShader(centre, ppm),
-      child: CustomPaint(painter: _RingsPainter(centre, ppm), size: Size.infinite),
-    ),
-  );
-}
-
-class _RingsPainter extends CustomPainter {
-  _RingsPainter(this.centre, this.ppm);
-  final Offset centre;
-  final double ppm;
-  static const _r0 = 2.75, _w0 = 0.42, _pitch = 0.72, _wEnd = 0.14, _rEnd = 31.0, _alpha = 0.55;
-  @override
-  void paint(Canvas canvas, Size size) {
-    // out to the farthest corner
-    final dx = math.max(centre.dx, size.width - centre.dx), dy = math.max(centre.dy, size.height - centre.dy);
-    final reach = math.sqrt(dx * dx + dy * dy) / ppm;
-    final p = Paint()
-      ..style = PaintingStyle.stroke
-      ..isAntiAlias = true
-      ..color = Colors.white.withValues(alpha: _alpha);
-    for (var r = _r0; r < reach + _pitch; r += _pitch) {
-      final w = _w0 + (_wEnd - _w0) * ((r - _r0) / (_rEnd - _r0)).clamp(0.0, 1.0); // past the art's last ring: its thinnest
-      p.strokeWidth = w * ppm;
-      canvas.drawCircle(centre, (r + w / 2) * ppm, p); // the ring from r out to r + w, as the art draws it
-    }
-  }
-
-  @override
-  bool shouldRepaint(_RingsPainter old) => old.centre != centre || old.ppm != ppm;
-}
-
-/// While a Recon is connected: the Blue Ridge as a dot print edge to edge, the moon sitting
-/// behind it: dark only where it falls below the ridge line (mtns-land.png, in the
-/// background color), clear above it; the dots lit by the moon in the theme's colours, the
-/// crests near it brightest ([HeaderInk.mountains]). Nothing at all otherwise: any other board
-/// lights only the moon. Same canvas as [HeaderArt], placed alike, drawn over the moon.
-class HeaderScene extends StatelessWidget {
-  const HeaderScene({super.key});
-  @override
-  Widget build(BuildContext context) {
-    final w = _hw(context);
-    Image art(String a, {Color? c}) => Image.asset(a, width: w, fit: BoxFit.fitWidth, alignment: Alignment.topCenter, color: c, colorBlendMode: c == null ? null : BlendMode.srcIn, filterQuality: FilterQuality.medium);
-    return IgnorePointer(
-      child: ListenableBuilder(
-        listenable: App.I.m,
-        builder: (context, scene) => AnimatedOpacity(opacity: reconLive(App.I.m) ? 1 : 0, duration: const Duration(milliseconds: 400), child: scene),
-        child: Stack(
-          children: [
-            art('assets/art/mtns-land.png', c: C.bg),
-            ShaderMask(
-              blendMode: BlendMode.srcIn,
-              // the moon at the art's middle, 13.2 mm down, as for the rings
-              shaderCallback: (r) => HeaderInk.mountainShader(Offset(r.width / 2, r.width * 13.2 / 60), r.width / 60),
-              child: art('assets/art/mtns.png'),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-// The header is drawn to a phone's width: a wider window (a desktop) keeps it at this width,
-// centred, so the moon and the band keep their proportions instead of growing with the window.
-const _headerMaxW = 560.0;
-double _hw(BuildContext context) => math.min(MediaQuery.sizeOf(context).width, _headerMaxW);
 /// The number on the moon: the alerts not yet seen ([ReconFrame]).
 const moonCountKey = ValueKey('moon count');
 

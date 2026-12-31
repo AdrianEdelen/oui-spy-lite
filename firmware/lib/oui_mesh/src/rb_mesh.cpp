@@ -24,7 +24,9 @@
 #include <esp_partition.h>
 #include <nvs.h>
 #include <nvs_flash.h>
+#include <esp_chip_info.h>
 #include <esp_heap_caps.h>
+#include <esp_system.h>
 
 #include <mbedtls/sha256.h>
 #include <rom/crc.h>
@@ -43,11 +45,14 @@
 #include "sense_core.h"
 #include "sense_store.h"
 #include "bridge_core.h"   /* BC_SENSE_LORA: a SENSE body put in from LoRa */
-static void emitTelemetry(void);   /* TLM now (a switch changed) */
+static void emitTelemetry(bool force = false);   /* TLM now (a switch changed or requested) */
+static void emitDiag(void);                      /* DIAG snapshot for OUI-SPY Doctor */
 bool coscan_battery(int *mv, int *pct) __attribute__((weak));   /* c5_coscan.cpp: the C5 reads the battery */
 bool coscan_battery_charging(void) __attribute__((weak));       /* c5_coscan.cpp: on USB with a cell (batt_core.h) */
 bool coscan_console(const String &verb, const String &rest) __attribute__((weak));   /* c5_coscan.cpp: bat */
 bool rbmesh_mcp(const char *line, uint8_t src) __attribute__((weak));               /* rb_mcp.cpp: MCP (JSON-RPC lines) */
+extern const char *rb_crash_last(void) __attribute__((weak));
+extern void rb_scan_cap(uint8_t *pct, bool *passive) __attribute__((weak));
 #include "rb_hooks.h"
 #include "shell.h"
 #include "map_tiles.h"
@@ -1400,6 +1405,8 @@ static bool consoleCommand(const String &line)
         printStatusLine(selfHex, d, buildStatus(d));
         return true;
     }
+    if (verb == "tlm") { emitTelemetry(true); return true; }
+    if (verb == "diag") { emitDiag(); return true; }
     if (verb == "filters") { printOwnFilters(selfHex); return true; }
     if (verb == "audio") {
         if (!arg[0].length() || !arg[1].length()) { Serial.println("ERR usage: audio <0|1> <0|1>"); return true; }
@@ -1859,11 +1866,11 @@ static unsigned nvsFreeEntries(void)
     return nvs_get_stats(NULL, &st) == ESP_OK ? (unsigned)st.free_entries : 0;
 }
 
-static void emitTelemetry(void)
+static void emitTelemetry(bool force)
 {
     /* a phone paired on the Bluetooth console gets it with the mesh off too: the
      * app calls the link up on this line (a fresh unit sat on "connecting") */
-    if (!isSerialConnected() || !(rbmesh_feed_on() || rb_ble_ready())) return;
+    if (!isSerialConnected() || (!force && !(rbmesh_feed_on() || rb_ble_ready()))) return;
     bool up = s_state == RBM_UP;
     uint32_t rxAll = 0, rxQ = 0, rxDup = 0, rxSelf = 0, rxBad = 0, txS = 0, txF = 0, txC = 0;
     uint32_t txD = 0, txFu = 0, txFm = 0, cSince = 0;   /* why txf: meshTxWhy, for the app's Fleet card */
@@ -1923,6 +1930,43 @@ static void emitTelemetry(void)
                   (unsigned long)wdSeq(), (unsigned long)detlogBoot(), (unsigned long)detlogSeq(),
                   (unsigned)rb_buzz_vol(), (unsigned)rb_buzz_cat_mask(), rb_buzz_on() ? 1 : 0, rb_led_on() ? 1 : 0, bat,
                   gpsUseName(gpsUse()), gpsSrcName(gpsSrc()), gon, stray.c_str(), nodes.c_str());
+}
+
+static void emitDiag(void)
+{
+    if (!isSerialConnected()) return;
+    esp_chip_info_t ci;
+    esp_chip_info(&ci);
+    const esp_partition_t *run = esp_ota_get_running_partition();
+    esp_ota_img_states_t ost = ESP_OTA_IMG_UNDEFINED;
+    if (run) esp_ota_get_state_partition(run, &ost);
+    nvs_stats_t ns = {};
+    nvs_get_stats(NULL, &ns);
+    uint8_t scanPct = 0;
+    bool scanPassive = false;
+    if (rb_scan_cap) rb_scan_cap(&scanPct, &scanPassive);
+    const char *lastCrash = rb_crash_last ? rb_crash_last() : nullptr;
+    char id[7];
+    meshSelfIdHex(id);
+    const char *kind = FW_KIND + 12;
+    Serial.printf("DIAG {\"v\":1,\"id\":\"%s\",\"kind\":\"%s\",\"fw\":\"%s\",\"chip_rev\":%u,\"cores\":%u,"
+                  "\"mhz\":%lu,\"flash_mb\":%lu,\"part\":\"%s\",\"ota_pending\":%d,\"reset\":%d,\"crash\":\"%s\","
+                  "\"up_s\":%lu,\"heap\":%lu,\"heap_min\":%lu,\"heap_big\":%lu,\"psram\":%lu,\"psram_big\":%lu,"
+                  "\"nvs_free\":%u,\"nvs_used\":%u,\"nvs_tot\":%u,\"mode\":\"%s\",\"wd\":%d,\"filters\":%u,"
+                  "\"bvol\":%u,\"bmask\":%u,\"bon\":%d,\"lon\":%d,\"ble_pct\":%u,\"ble_passive\":%d}\n",
+                  id, kind, FW_BUILD, (unsigned)ci.revision, (unsigned)ci.cores,
+                  (unsigned long)ESP.getCpuFreqMHz(), (unsigned long)(ESP.getFlashChipSize() / (1024UL * 1024UL)),
+                  run ? run->label : "", ost == ESP_OTA_IMG_PENDING_VERIFY ? 1 : 0, (int)esp_reset_reason(),
+                  jsonEsc(String(lastCrash ? lastCrash : "")).c_str(), (unsigned long)(millis() / 1000),
+                  (unsigned long)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
+                  (unsigned long)heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL),
+                  (unsigned long)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL),
+                  (unsigned long)heap_caps_get_free_size(MALLOC_CAP_SPIRAM),
+                  (unsigned long)heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM),
+                  (unsigned)ns.free_entries, (unsigned)ns.used_entries, (unsigned)ns.total_entries,
+                  s_mode.c_str(), wdOn() ? 1 : 0, (unsigned)activeFilterCount(),
+                  (unsigned)rb_buzz_vol(), (unsigned)rb_buzz_cat_mask(), rb_buzz_on() ? 1 : 0, rb_led_on() ? 1 : 0,
+                  (unsigned)scanPct, scanPassive ? 1 : 0);
 }
 
 /* ----------------------------------------------------------- radio share */

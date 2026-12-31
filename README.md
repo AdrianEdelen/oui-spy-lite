@@ -8,26 +8,31 @@ Streamlined 3-tab Android app and patched ESP32-S3 firmware for the regular 2-PC
 
 ## Repository Layout
 
-- [`app/`](app/) — Flutter Android app (`com.ouispy.lite`, label **OUI-SPY Lite**, `0.1.0`), with built-in GitHub Releases firmware fetching + bundled offline fallback.
+- [`app/`](app/) — Flutter Android app (`com.ouispy.lite`, label **OUI-SPY Lite**, `0.2.0`), with built-in GitHub Releases firmware fetching + bundled offline fallback.
 - [`firmware/`](firmware/) — Patched PlatformIO firmware (`ouispyblue` target for Seeed XIAO ESP32-S3) and host C++ tests (`firmware/test/host/rb_buzz_lite_test.cpp`).
 - [`tools/sync_firmware.py`](tools/sync_firmware.py) — Validates a compiled `ouispyblue` ESP32-S3 binary and syncs it into `app/assets/firmware/` and `dist/`.
+- [`tools/ouispy_doctor.py`](tools/ouispy_doctor.py) — Standalone USB serial diagnostic CLI (auto-detects ESP32-S3 VID `0x303A`, replay/JSON/strict modes, optional beep tests).
 - [`.github/workflows/`](.github/workflows/) — Automated CI (`ci.yml`) and tagged release pipelines (`release.yml`).
 
 ---
 
-## Highlights (v0.1.0)
+## Highlights (v0.2.0)
 
 ### Firmware (`ouispyblue-lite.bin`)
 - **Real piezo volume (`0–100%`, default `45%`):** NVS-persisted perceptual duty scaling across all buzzer output paths.
 - **7 distinct hardware alert melodies:** Flock/ALPR, Police/Axon, Smart Glasses/Wearables, Trackers, Drones (Remote ID), Following, and Other hits — plus per-category hardware mute mask (`buzzvol` / `buzzcat` / `buzztest` / `buzzalert`) and live telemetry (`"bvol"`, `"bmask"`, `"bon"`, `"lon"` in `TLM`).
+- **Diagnostics (`diag` & `tlm`):** read-only `DIAG {...}` JSON reporting chip/flash/OTA partition, reset reason, last crash, uptime, heap/min/largest block, PSRAM, NVS stats, mode/filters, buzzer/LED state, and BLE scan duty/passive mode.
 - **Simultaneous 2.4 GHz Wi-Fi Flock/ALPR + Police detection:** runs alongside unified `Detector` + wardriving (`wd`), stays active on channels 1–11 in detector mode even when wardriving is off, and uses task-safe queue locking with duplicate-MAC coalescing.
 - **Unified classification & fixes:** aligned `rb_buzz_classify()` with app-side `det_kinds.dart` (Raven `3100–3500`, Genetec, Meta `FD5F`, Find My `004C:1219`, Find Hub `FEAA:4`, Axon/i-PRO, `RID`), fixed `pauseScan()` retries on `RB_BUSY`, fixed `alertTick()` with mesh off, suppressed RE-3s spam on bare XIAO boards, and auto-started `detector` on boot.
 
 ### Android App (`OUI-SPY Lite`)
-- **3 tabs (`Track` / `Map` / `Settings`):** unified **Start Tracking / Pause Tracking** flow (switches wardriving to manual sessions mode so Pause stays paused), understated flat dark UI (`3px`/`4px` square corners, Phosphor vector icons, no neon/brackets/topo/clipart).
-- **In-app GitHub Releases firmware updater:** go to **Settings → Board & Firmware** to check `AdrianEdelen/oui-spy-lite`, download & verify (SHA-256 + ESP32-S3 `ouispyblue` header check), cache offline, and flash over BLE or USB — with bundled fallback and local file/URL support.
-- **Private repo support:** if the repo is private, add a read-only GitHub fine-grained PAT (`Contents: Read`) under **Settings → Advanced → GitHub Firmware Repo**. It is stored in encrypted device storage and sent strictly to `api.github.com` (never forwarded across redirects).
-- **Synced board state & alerts:** real hardware buzzer/LED/scan-duty sync, 7 category switches with **Test** buttons, 60 bundled WAV tones, 1-tap mute buttons on alert rows, live alert banner inside the shell, and **Map → Rides** WiGLE CSV / KML export.
+- **3 tabs (`Track` / `Map` / `Settings`):** unified **Start Tracking / Pause Tracking** flow, understated flat dark UI (`3px`/`4px` square corners, Phosphor vector icons, no neon/brackets/topo/clipart).
+- **Quick Silence:** persisted top-bar button that silences all app notifications/sounds and mutes the connected board's hardware piezo buzzer (restoring its prior buzzer state on unmute and re-applying across restarts and reconnects).
+- **OUI-SPY Doctor:** **Settings → Board & Firmware → OUI-SPY Doctor** runs 10 read-only checks (link, firmware identity, memory/NVS, reset/crash stability, BLE scan duty, detector/filters, live Wi-Fi & BLE RF intake, buzzer/mute mask, phone GPS), plus user-triggered **Test Pip**, **Cycle All 7 Beeps**, **Blink LED**, and redacted report copy.
+- **Known Devices:** parallel to **This is mine** for things like a friend's AirTag — mutes alerts and excludes the device from Following-you without labeling it yours.
+- **Unified Signals Log:** **All Signals** merges wardrive packets, targets, and every alert (even `DET`-only hits without a `WD` packet), with an **Alerts** filter chip and `Mine` / `Known` tags.
+- **In-app GitHub Releases firmware updater:** **Settings → Board & Firmware → OUI-SPY Lite Firmware** checks `AdrianEdelen/oui-spy-lite`, verifies SHA-256 + ESP32-S3 `ouispyblue` headers, caches offline, and flashes over BLE or USB (optional private-repo read-only token under **Settings → Advanced → GitHub Firmware Repo**).
+- **Trimmed footprint:** removed 32 unreachable upstream Recon/fleet files, unused art assets, and unused picker dependencies.
 
 ---
 
@@ -35,8 +40,20 @@ Streamlined 3-tab Android app and patched ESP32-S3 firmware for the regular 2-PC
 
 1. Download **`OUI-SPY-Lite-arm64.apk`** (recommended for Pixel 7 Pro and modern Android phones) from [GitHub Releases](../../releases) and install it (package `com.ouispy.lite` sits cleanly alongside the original app).
 2. Open **OUI-SPY Lite**, grant Bluetooth, Location, and Notification permissions, and connect in **Settings → Connection** (default BLE PIN: `123456`).
-3. Go to **Settings → Board & Firmware** to flash the bundled firmware or pull the latest release straight from GitHub over BLE or USB.
-4. Reconnect, tune buzzer volume and category mutes in **Settings → Buzzer & Alert Sounds**, and use **Track → Start Tracking** + **Map → Rides** to log and export rides.
+3. Go to **Settings → Board & Firmware → OUI-SPY Lite Firmware** to flash the bundled firmware or pull the latest release straight from GitHub over BLE or USB.
+4. Reconnect, tune buzzer volume and category mutes in **Settings → Buzzer & Alert Sounds**, run **OUI-SPY Doctor** to verify health, and use **Track → Start Tracking** + **Map → Rides** to log and export rides.
+
+---
+
+## OUI-SPY Doctor CLI (USB)
+
+```bash
+python3 tools/ouispy_doctor.py              # auto-detect ESP32-S3 and run 9 read-only checks
+python3 tools/ouispy_doctor.py --beep       # also play one buzzer test pip
+python3 tools/ouispy_doctor.py --all-beeps  # cycle all 7 board melodies
+python3 tools/ouispy_doctor.py --json --out doctor.json
+python3 tools/ouispy_doctor.py --replay board.log --strict
+```
 
 ---
 
@@ -51,7 +68,8 @@ g++ -std=gnu++17 -O1 -Wall -Wextra -I test/host/buzz_stub -I lib/oui_mesh/src te
 cd ouispy
 pio run
 cd ../..
-python3 tools/sync_firmware.py --tag v0.1.0
+python3 tools/sync_firmware.py --tag v0.2.0
+python3 tools/test_ouispy_doctor.py
 ```
 
 ### Android App
