@@ -958,6 +958,9 @@ class LocalMesh implements Backend {
     final id = _s(c['node']).toUpperCase();
     if (id.isEmpty) return;
     final n = _n(id);
+    if (selfId.isEmpty && _lastTlm == 0 && _nodes.length <= 1) {
+      selfId = id;
+    }
     n.cfg = c;
     _bootCount(id, c);
     // (RST says home|remote from the mesh setting even with the mesh off: a solo board stays solo)

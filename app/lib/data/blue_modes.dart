@@ -21,8 +21,9 @@ import 'local_mesh.dart';
 import 'model.dart' show deviceOfKind;
 import 'recon_ctl.dart';
 import 'sdr.dart' show SdrSession;
+import 'settings.dart' show Settings;
 import 'steady.dart';
-import 'wardrive.dart' show Wardrive;
+import 'wardrive.dart' show Wardrive, WdMode;
 
 export 'fox_probe.dart';
 export 'recon_ctl.dart';
@@ -516,6 +517,8 @@ final _okBlue = RegExp(r'^OK blue ([\w-]+|-)');
 final _okMesh = RegExp(r'^OK mesh (on|off|\d) (\w+) ch(\d+)');
 final _okBuzzVol = RegExp(r'^OK buzzvol (\d+)');
 final _okBuzzCat = RegExp(r'^OK buzzcat mask=(0x[0-9a-fA-F]+)');
+final _okAudio = RegExp(r'^OK audio buzzer=(\d) led=(\d)');
+final _okBleScan = RegExp(r'^OK blescan (\d+)\s*%');
 const _axeTypes = {'BLE_CID', 'BLE_SVC', 'BLE_MAC', 'WIFI_PROBE', 'WIFI_BEACON'};
 
 class Board extends ChangeNotifier {
@@ -534,6 +537,19 @@ class Board extends ChangeNotifier {
     'drone': 5,
     'follow': 6,
   };
+
+  /// Matches firmware RbAlertCat bit layout (hit=0, flock=1, police=2, glasses=3, tracker=4, drone=5, follow=6).
+  static int catMaskFromSettings(Settings s) =>
+      (s.sndHit ? 1 << 0 : 0) |
+      (s.sndFlock ? 1 << 1 : 0) |
+      (s.sndPolice ? 1 << 2 : 0) |
+      (s.sndGlasses ? 1 << 3 : 0) |
+      (s.sndTracker ? 1 << 4 : 0) |
+      (s.sndDrone ? 1 << 5 : 0) |
+      (s.sndFollow ? 1 << 6 : 0);
+
+  /// Called once per connection when Lite firmware is first detected.
+  void Function()? onLiteFwReady;
 
   Backend? _b;
   StreamSubscription<ConsoleLine>? _sub;
@@ -557,10 +573,14 @@ class Board extends ChangeNotifier {
   // firmware without `det since`, `alias list` and `faa list`) and its newest catch's number
   String detBoot = '';
   int detSeq = 0;
-  // OUI-SPY Lite firmware buzzer volume (0..100) and 7-bit category mask (null on stock firmware)
+  // OUI-SPY Lite firmware state (false/null until confirmed by the board)
+  bool hasLiteFw = false;
+  bool _liteSynced = false;
   int? buzzVol;
   int? buzzCatMask;
-  bool get hasLiteFw => buzzVol != null;
+  bool? buzzerOn;
+  bool? ledOn;
+  int? bleScanPct;
   bool buzzCatOn(int bit) => buzzCatMask == null ? true : ((buzzCatMask! >> bit) & 1) != 0;
   bool buzzCatNameOn(String cat) => buzzCatOn(catBits[cat] ?? 0);
   bool get isTracking => attached && modeId == 'detector' && (ctl.wdOn ?? true);
@@ -651,8 +671,13 @@ class Board extends ChangeNotifier {
     _sub?.cancel();
     _sub = null;
     _b = null;
+    hasLiteFw = false;
+    _liteSynced = false;
     buzzVol = null;
     buzzCatMask = null;
+    buzzerOn = null;
+    ledOn = null;
+    bleScanPct = null;
   }
 
   /// Forget everything about the board (a new one may be plugged in).
@@ -661,8 +686,13 @@ class Board extends ChangeNotifier {
     _reportedIdle = false;
     chip = firmware = version = fwKind = modeId = nodeId = pendingMode = detBoot = '';
     detSeq = 0;
+    hasLiteFw = false;
+    _liteSynced = false;
     buzzVol = null;
     buzzCatMask = null;
+    buzzerOn = null;
+    ledOn = null;
+    bleScanPct = null;
     meshOn = null;
     meshRole = meshRate = meshState = '';
     meshCh = null;
@@ -676,8 +706,34 @@ class Board extends ChangeNotifier {
     _changed(now: true);
   }
 
+  void _markLiteFw() {
+    hasLiteFw = true;
+    if (!_liteSynced) {
+      _liteSynced = true;
+      onLiteFwReady?.call();
+    }
+  }
+
+  /// Set the hardware buzzer and LED switches on the board.
+  Future<bool> setAudio({required bool buzzer, required bool led}) async {
+    buzzerOn = buzzer;
+    ledOn = led;
+    _changed(now: true);
+    return send('audio ${buzzer ? 1 : 0} ${led ? 1 : 0}');
+  }
+
+  /// Push a 7-bit category mute mask to OUI-SPY Lite firmware.
+  Future<bool> syncBuzzCatsMask(int mask) async {
+    if (!attached || !hasLiteFw) return false;
+    final clean = mask & 0x7f;
+    buzzCatMask = clean;
+    _changed(now: true);
+    return send('buzzcat mask 0x${clean.toRadixString(16).padLeft(2, '0')}');
+  }
+
   /// Set the OUI-SPY Lite hardware buzzer volume (0..100). If [pip], plays a short preview tick.
   Future<bool> setBuzzVol(int pct, {bool pip = false}) async {
+    if (!hasLiteFw) return false;
     final v = pct.clamp(0, 100);
     buzzVol = v;
     _changed(now: true);
@@ -686,6 +742,7 @@ class Board extends ChangeNotifier {
 
   /// Enable/disable a hardware alert category on OUI-SPY Lite firmware.
   Future<bool> setBuzzCat(String cat, bool on) async {
+    if (!hasLiteFw) return false;
     final bit = catBits[cat];
     if (bit != null && buzzCatMask != null) {
       buzzCatMask = on ? (buzzCatMask! | (1 << bit)) : (buzzCatMask! & ~(1 << bit));
@@ -708,9 +765,14 @@ class Board extends ChangeNotifier {
 
   /// Unified tracking toggle: Detector alerts + Wi-Fi/BLE logging + GPS track as one task.
   Future<void> setTracking(bool on) async {
+    await Wardrive.I.setMode(WdMode.sessions);
     if (on) {
       if (modeId != 'detector') {
         await switchMode('detector');
+        final deadline = DateTime.now().add(const Duration(seconds: 6));
+        while (modeId != 'detector' && DateTime.now().isBefore(deadline)) {
+          await Future<void>.delayed(const Duration(milliseconds: 200));
+        }
       }
       await send('wd on');
       ctl.wdOn = true;
@@ -1440,11 +1502,24 @@ class Board extends ChangeNotifier {
     m = _okBuzzVol.firstMatch(l);
     if (m != null) {
       buzzVol = int.tryParse(m[1]!);
+      _markLiteFw();
       return _changed(now: true);
     }
     m = _okBuzzCat.firstMatch(l);
     if (m != null) {
       buzzCatMask = int.tryParse(m[1]!.substring(2), radix: 16);
+      _markLiteFw();
+      return _changed(now: true);
+    }
+    m = _okAudio.firstMatch(l);
+    if (m != null) {
+      buzzerOn = m[1] == '1';
+      ledOn = m[2] == '1';
+      return _changed(now: true);
+    }
+    m = _okBleScan.firstMatch(l);
+    if (m != null) {
+      bleScanPct = int.tryParse(m[1]!);
       return _changed(now: true);
     }
     if (l.contains('a Recon Blue node') || l.contains('(Recon Blue)')) return _family(BoardFamily.recon);
@@ -1494,8 +1569,13 @@ class Board extends ChangeNotifier {
       meshState = _s(j['mstate']);
       detBoot = _s(j['detboot']);
       detSeq = _i(j['detseq']) ?? 0;
-      if (j.containsKey('bvol')) buzzVol = _i(j['bvol']);
+      if (j.containsKey('bvol')) {
+        buzzVol = _i(j['bvol']);
+        _markLiteFw();
+      }
       if (j.containsKey('bmask')) buzzCatMask = _i(j['bmask']);
+      if (j.containsKey('bon')) buzzerOn = j['bon'] == true || j['bon'] == 1 || j['bon'] == '1';
+      if (j.containsKey('lon')) ledOn = j['lon'] == true || j['lon'] == 1 || j['lon'] == '1';
     } else {
       fwKind = kind.isNotEmpty ? kind : fwKind;
       _family(BoardFamily.ouispy);

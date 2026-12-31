@@ -1,10 +1,11 @@
 {
  "ouispyblue": {
   "file": "ouispyblue.bin",
-  "size": 1847984,
-  "sha256": "323a8539a49dae6f77bcef007d8a1530f3da5154327d383360295e49dc7bf20e",
-  "build": "Dec 31 2026 20:18:54",
+  "size": 1848496,
+  "sha256": "e04a8f8fc71d5d46bf104b7ef56a599170d801fc56dd2cc717c732109d2ce5ab",
+  "build": "Dec 31 2026 21:59:23",
   "chip": 9,
-  "elf": "ad44fb40"
+  "elf": "5cd69d0b",
+  "tag": "v0.1.1"
  }
 }

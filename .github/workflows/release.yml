@@ -1,0 +1,161 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag to build/publish (e.g. v0.1.0)'
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: Build Firmware + APKs & Publish Release
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Resolve release tag
+        id: meta
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            TAG="$INPUT_TAG"
+          else
+            TAG="${{ github.ref_name }}"
+          fi
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "Building release tag: $TAG"
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Cache PlatformIO
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.platformio
+            ~/.cache/pip
+          key: pio-${{ runner.os }}-${{ hashFiles('firmware/common.ini', 'firmware/ouispy/platformio.ini') }}
+          restore-keys: |
+            pio-${{ runner.os }}-
+
+      - name: Install PlatformIO
+        run: pip install --upgrade platformio
+
+      - name: Run firmware host unit test
+        working-directory: firmware
+        run: |
+          g++ -std=gnu++17 -O1 -Wall -Wextra \
+            -I test/host/buzz_stub -I lib/oui_mesh/src \
+            test/host/rb_buzz_lite_test.cpp -o /tmp/rb_buzz_lite_test
+          /tmp/rb_buzz_lite_test
+
+      - name: Build ouispy firmware
+        working-directory: firmware/ouispy
+        run: pio run
+
+      - name: Sync firmware into app assets and dist/
+        env:
+          TAG: ${{ steps.meta.outputs.tag }}
+        run: python3 tools/sync_firmware.py --tag "$TAG"
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.50.0'
+          channel: stable
+          cache: true
+
+      - name: Install Flutter dependencies
+        working-directory: app
+        run: flutter pub get
+
+      - name: Analyze Flutter app
+        working-directory: app
+        run: |
+          flutter analyze --no-pub 2>&1 | tee /tmp/analyze.log
+          if grep -E '^\s*(error|warning)\s+•' /tmp/analyze.log; then
+            echo "Analyzer reported errors or warnings."
+            exit 1
+          fi
+
+      - name: Run Flutter tests
+        working-directory: app
+        run: flutter test
+
+      - name: Configure optional Android release keystore
+        env:
+          ANDROID_KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          if [ -n "$ANDROID_KEYSTORE_B64" ] && [ -n "$ANDROID_KEYSTORE_PASSWORD" ] && [ -n "$ANDROID_KEY_ALIAS" ] && [ -n "$ANDROID_KEY_PASSWORD" ]; then
+            echo "$ANDROID_KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/release.jks"
+            {
+              echo "KEYSTORE_PATH=$RUNNER_TEMP/release.jks"
+              echo "KEYSTORE_PASSWORD=$ANDROID_KEYSTORE_PASSWORD"
+              echo "KEY_ALIAS=$ANDROID_KEY_ALIAS"
+              echo "KEY_PASSWORD=$ANDROID_KEY_PASSWORD"
+            } >> "$GITHUB_ENV"
+            echo "Configured dedicated release keystore."
+          else
+            echo "No release keystore secrets set; falling back to debug signing key."
+          fi
+
+      - name: Build split-per-ABI release APKs
+        working-directory: app
+        run: flutter build apk --release --split-per-abi
+
+      - name: Build universal release APK
+        working-directory: app
+        run: flutter build apk --release
+
+      - name: Collect release artifacts and SHA256SUMS.txt
+        run: |
+          cp app/build/app/outputs/flutter-apk/app-arm64-v8a-release.apk dist/OUI-SPY-Lite-arm64.apk
+          cp app/build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk dist/OUI-SPY-Lite-armv7.apk
+          cp app/build/app/outputs/flutter-apk/app-release.apk dist/OUI-SPY-Lite-universal.apk
+          (
+            cd dist
+            sha256sum OUI-SPY-Lite-arm64.apk OUI-SPY-Lite-armv7.apk OUI-SPY-Lite-universal.apk ouispyblue-lite.bin firmware-manifest.json > SHA256SUMS.txt
+            cat SHA256SUMS.txt
+          )
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.meta.outputs.tag }}
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" --clobber \
+              dist/OUI-SPY-Lite-arm64.apk \
+              dist/OUI-SPY-Lite-armv7.apk \
+              dist/OUI-SPY-Lite-universal.apk \
+              dist/ouispyblue-lite.bin \
+              dist/firmware-manifest.json \
+              dist/SHA256SUMS.txt
+          else
+            gh release create "$TAG" \
+              --title "OUI-SPY Lite $TAG" \
+              --generate-notes \
+              dist/OUI-SPY-Lite-arm64.apk \
+              dist/OUI-SPY-Lite-armv7.apk \
+              dist/OUI-SPY-Lite-universal.apk \
+              dist/ouispyblue-lite.bin \
+              dist/firmware-manifest.json \
+              dist/SHA256SUMS.txt
+          fi

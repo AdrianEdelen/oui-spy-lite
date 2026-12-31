@@ -6,7 +6,7 @@ import 'package:flutter/material.dart';
 import '../data/ble_link.dart';
 import '../data/blue_modes.dart';
 import '../data/firmware.dart';
-import '../data/model.dart';
+import '../data/repo_firmware.dart';
 import '../data/settings.dart';
 import '../data/sounds.dart';
 import '../data/tones.dart';
@@ -14,8 +14,8 @@ import '../main.dart';
 import '../theme.dart';
 import 'common.dart';
 import 'console_view.dart';
-import 'firmware_view.dart';
 import 'follow_view.dart' show FollowSettings, setFollowMine;
+import 'lite_firmware_view.dart';
 import 'node_filters_view.dart' show openSignatures;
 import 'pairing_pin.dart';
 import 'saved_maps_view.dart';
@@ -29,13 +29,11 @@ class LiteSettingsView extends StatefulWidget {
 }
 
 class _LiteSettingsViewState extends State<LiteSettingsView> {
-  bool _buzzerOn = true;
-  bool _ledOn = true;
   double? _volDraft;
   String _bundledBuild = '';
+  String _cachedTag = '';
   bool _advancedOpen = false;
   String _presetBusy = '';
-  final _fwKey = GlobalKey();
 
   Settings get s => App.I.s;
 
@@ -46,19 +44,21 @@ class _LiteSettingsViewState extends State<LiteSettingsView> {
       if (!mounted) return;
       setState(() => _bundledBuild = '${b['ouispyblue']?['build'] ?? ''}');
     });
+    RepoFwService.I.loadCached().then((c) {
+      if (!mounted || c == null) return;
+      setState(() => _cachedTag = '${c.meta['tag'] ?? ''}');
+    });
     if (Board.I.attached && Board.I.unified) {
       unawaited(Board.I.send('det'));
+      unawaited(Board.I.send('blescan'));
     }
   }
 
   Future<void> _setAudio({bool? buzzer, bool? led}) async {
-    final nextBuz = buzzer ?? _buzzerOn;
-    final nextLed = led ?? _ledOn;
-    setState(() {
-      _buzzerOn = nextBuz;
-      _ledOn = nextLed;
-    });
-    await Board.I.send('audio ${nextBuz ? 1 : 0} ${nextLed ? 1 : 0}');
+    final b = Board.I;
+    final nextBuz = buzzer ?? b.buzzerOn ?? true;
+    final nextLed = led ?? b.ledOn ?? true;
+    await b.setAudio(buzzer: nextBuz, led: nextLed);
   }
 
   Future<void> _pickBle() async {
@@ -212,9 +212,12 @@ class _LiteSettingsViewState extends State<LiteSettingsView> {
     );
   }
 
-  void _scrollToFirmware() {
-    final ctx = _fwKey.currentContext;
-    if (ctx != null) Scrollable.ensureVisible(ctx, duration: const Duration(milliseconds: 250));
+  Future<void> _openFirmware() async {
+    await Navigator.of(context).push(
+      MaterialPageRoute(builder: (_) => const LiteFirmwareView()),
+    );
+    final c = await RepoFwService.I.loadCached();
+    if (mounted) setState(() => _cachedTag = '${c?.meta['tag'] ?? ''}');
   }
 
   bool _catVal(String cat) => switch (cat) {
@@ -258,10 +261,12 @@ class _LiteSettingsViewState extends State<LiteSettingsView> {
       builder: (context, _) {
         final b = Board.I;
         final connected = b.attached;
+        final buzzerOn = b.buzzerOn ?? true;
+        final ledOn = b.ledOn ?? true;
         final bleConnected = App.I.ble?.link.open ?? false;
         final usbConnected = App.I.onCable;
         final vol = (_volDraft ?? (b.buzzVol ?? 45).toDouble()).clamp(0.0, 100.0);
-        final fwMatches = b.firmware.isNotEmpty && _bundledBuild.length >= 11 && b.firmware.contains(_bundledBuild.substring(0, 11));
+        final fwMatches = b.firmware.isNotEmpty && _bundledBuild.isNotEmpty && b.firmware.contains(_bundledBuild);
 
         final cats = <(String, String, IconData, Color, Sfx)>[
           ('flock', 'Flock / ALPR camera', Ph.videoCamera, C.red, Sfx.flock),
@@ -342,11 +347,11 @@ class _LiteSettingsViewState extends State<LiteSettingsView> {
               children: [
                 Tile(
                   icon: Ph.speakerHigh,
-                  color: _buzzerOn ? C.accent : C.muted,
+                  color: buzzerOn ? C.accent : C.muted,
                   title: 'Board Buzzer',
                   subtitle: Text(connected ? 'Hardware piezo on the OUI-SPY' : 'Connect board to toggle', style: T.meta),
                   trailing: Switch(
-                    value: _buzzerOn,
+                    value: buzzerOn,
                     onChanged: connected ? (v) => _setAudio(buzzer: v) : null,
                   ),
                 ),
@@ -381,8 +386,8 @@ class _LiteSettingsViewState extends State<LiteSettingsView> {
                     icon: Ph.info,
                     color: C.amber,
                     title: 'Stock firmware detected',
-                    subtitle: const Text('Install OUI-SPY Lite firmware below to unlock hardware buzzer volume & distinct bike beeps.', style: T.meta),
-                    onTap: _scrollToFirmware,
+                    subtitle: const Text('Tap to install OUI-SPY Lite firmware and unlock hardware buzzer volume & distinct bike beeps.', style: T.meta),
+                    onTap: _openFirmware,
                   ),
                 Padding(
                   padding: const EdgeInsets.fromLTRB(16, 10, 16, 6),
@@ -523,41 +528,36 @@ class _LiteSettingsViewState extends State<LiteSettingsView> {
             ),
 
             // ---- Board & Firmware ----
-            KeyedSubtree(
-              key: _fwKey,
-              child: Group(
-                title: 'Board & Firmware',
-                children: [
-                  Tile(
-                    icon: Ph.cpu,
-                    color: b.hasLiteFw ? C.green : C.amber,
-                    title: 'OUI-SPY Lite Firmware',
-                    subtitle: Text(
-                      !connected
-                          ? 'Bundled: ${_bundledBuild.isEmpty ? 'ouispyblue-lite.bin' : _bundledBuild}'
-                          : b.hasLiteFw
-                          ? 'Installed${fwMatches ? ' · up to date' : ''}'
-                          : 'Stock firmware · update to enable volume & bike beeps',
-                      style: T.meta,
-                    ),
-                    trailing: Tag('Update', color: C.accent),
-                    onTap: () => Navigator.of(context).push(
-                      MaterialPageRoute(
-                        builder: (_) => FirmwareView(node: b.nodeId.isEmpty ? null : b.nodeId),
-                      ),
-                    ),
+            Group(
+              title: 'Board & Firmware',
+              children: [
+                Tile(
+                  icon: Ph.cpu,
+                  color: b.hasLiteFw ? C.green : C.amber,
+                  title: 'OUI-SPY Lite Firmware',
+                  subtitle: Text(
+                    !connected
+                        ? (_cachedTag.isNotEmpty
+                            ? 'Cached from GitHub: $_cachedTag'
+                            : 'Bundled: ${_bundledBuild.isEmpty ? 'ouispyblue-lite.bin' : _bundledBuild}')
+                        : b.hasLiteFw
+                        ? 'Installed${fwMatches ? ' · up to date' : (_cachedTag.isNotEmpty ? ' · $_cachedTag cached' : '')}'
+                        : 'Stock firmware · update to enable volume & bike beeps',
+                    style: T.meta,
                   ),
-                  Tile(
-                    icon: Ph.lightbulb,
-                    color: _ledOn ? C.amber : C.muted,
-                    title: 'Alert LED',
-                    trailing: Switch(
-                      value: _ledOn,
-                      onChanged: connected ? (v) => _setAudio(led: v) : null,
-                    ),
+                  trailing: Tag('Update', color: C.accent),
+                  onTap: _openFirmware,
+                ),
+                Tile(
+                  icon: Ph.lightbulb,
+                  color: ledOn ? C.amber : C.muted,
+                  title: 'Alert LED',
+                  trailing: Switch(
+                    value: ledOn,
+                    onChanged: connected ? (v) => _setAudio(led: v) : null,
                   ),
-                ],
-              ),
+                ),
+              ],
             ),
 
             // ---- Appearance ----
@@ -608,6 +608,18 @@ class _LiteSettingsViewState extends State<LiteSettingsView> {
                   children: [
                     const Divider(color: C.line),
                     Tile(
+                      icon: Ph.githubLogo,
+                      color: C.muted,
+                      title: 'GitHub Firmware Repo',
+                      subtitle: const Text('Change repo or set private-repo token', style: T.meta),
+                      onTap: () async {
+                        if (await showRepoConfigDialog(context)) {
+                          App.I.m.toast('Saved GitHub firmware repo settings');
+                        }
+                      },
+                    ),
+                    const Divider(indent: 16, endIndent: 16, color: C.line),
+                    Tile(
                       icon: Ph.terminalWindow,
                       color: C.muted,
                       title: 'Raw Console',
@@ -637,9 +649,11 @@ class _LiteSettingsViewState extends State<LiteSettingsView> {
                             const SizedBox(width: 6),
                             Chip2(
                               '$pct%',
-                              on: false,
+                              on: b.bleScanPct == pct,
                               off: !connected,
                               onTap: () async {
+                                b.bleScanPct = pct;
+                                setState(() {});
                                 await b.send('blescan $pct');
                                 App.I.m.toast('Scan duty set to $pct%');
                               },

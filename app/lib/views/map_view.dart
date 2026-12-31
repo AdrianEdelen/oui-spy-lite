@@ -43,7 +43,7 @@ import 'drive_cam.dart';
 import 'map_glide.dart';
 import 'you_feed.dart';
 import 'map_layers.dart';
-import 'freedriver_view.dart' show FreedriverCar, netMapText, netPin, netRing, openFreedriver, showOpenNet;
+import 'freedriver_view.dart' show netMapText, netPin, netRing, openFreedriver, showOpenNet;
 import '../data/radar_array.dart';
 import 'place_node_page.dart';
 import 'ruler.dart';

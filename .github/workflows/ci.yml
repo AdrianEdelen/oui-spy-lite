@@ -1,0 +1,80 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  firmware:
+    name: Firmware (host tests + ESP32-S3 build)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Cache PlatformIO
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.platformio
+            ~/.cache/pip
+          key: pio-${{ runner.os }}-${{ hashFiles('firmware/common.ini', 'firmware/ouispy/platformio.ini') }}
+          restore-keys: |
+            pio-${{ runner.os }}-
+
+      - name: Install PlatformIO
+        run: pip install --upgrade platformio
+
+      - name: Run buzzer host unit test
+        working-directory: firmware
+        run: |
+          g++ -std=gnu++17 -O1 -Wall -Wextra \
+            -I test/host/buzz_stub -I lib/oui_mesh/src \
+            test/host/rb_buzz_lite_test.cpp -o /tmp/rb_buzz_lite_test
+          /tmp/rb_buzz_lite_test
+
+      - name: Build ouispy firmware
+        working-directory: firmware/ouispy
+        run: pio run
+
+      - name: Validate firmware image
+        run: python3 tools/sync_firmware.py --tag ci-check
+
+  app:
+    name: App (analyze + tests)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.50.0'
+          channel: stable
+          cache: true
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      - name: Analyze (fail on errors or warnings)
+        run: |
+          flutter analyze --no-pub 2>&1 | tee /tmp/analyze.log
+          if grep -E '^\s*(error|warning)\s+•' /tmp/analyze.log; then
+            echo "Analyzer reported errors or warnings."
+            exit 1
+          fi
+
+      - name: Run tests
+        run: flutter test

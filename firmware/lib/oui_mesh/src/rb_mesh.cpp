@@ -1907,7 +1907,7 @@ static void emitTelemetry(void)
                   "\"eauth\":%lu,\"ereplay\":%lu,\"nvs\":%u,\"ktx\":%lu,\"kind\":\"reconblue\",\"app\":\"%s\",\"mstate\":\"%s\","
 #endif
                   "\"rid\":1,\"drones\":%u,\"wd\":[%lu,%lu],\"wdzb\":%lu,\"wdch\":\"%s\",\"wdon\":%d,\"wdboot\":\"%08lX\",\"wdseq\":%lu,"
-                  "\"detboot\":\"%08lX\",\"detseq\":%lu,\"bvol\":%u,\"bmask\":%u%s,"
+                  "\"detboot\":\"%08lX\",\"detseq\":%lu,\"bvol\":%u,\"bmask\":%u,\"bon\":%d,\"lon\":%d%s,"
                   "\"gps\":\"%s\",\"gsrc\":\"%s\",\"gon\":%s,\"strays\":%s,%s}\n",
                   id, meshCfg.enabled ? (meshCfg.home ? "home" : "remote") : "solo", up ? 1 : 0, meshCfg.channel,
                   (unsigned long)(millis() / 1000), (unsigned long)ESP.getFreeHeap(), (unsigned)activeFilterCount(), up ? meshNodeCount() : 0,
@@ -1921,7 +1921,7 @@ static void emitTelemetry(void)
                   s_mode.c_str(), rbmesh_state_text(), (unsigned)ridActive(), (unsigned long)wdWifiCount(),
                   (unsigned long)wdBleCount(), (unsigned long)wdZbCount(), wdch, wdOn() ? 1 : 0, (unsigned long)wdBoot(),
                   (unsigned long)wdSeq(), (unsigned long)detlogBoot(), (unsigned long)detlogSeq(),
-                  (unsigned)rb_buzz_vol(), (unsigned)rb_buzz_cat_mask(), bat,
+                  (unsigned)rb_buzz_vol(), (unsigned)rb_buzz_cat_mask(), rb_buzz_on() ? 1 : 0, rb_led_on() ? 1 : 0, bat,
                   gpsUseName(gpsUse()), gpsSrcName(gpsSrc()), gon, stray.c_str(), nodes.c_str());
 }
 

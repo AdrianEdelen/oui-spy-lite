@@ -30,8 +30,8 @@ android {
         // Android 9 and newer
         minSdk = 28
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0.0-lite"
+        versionCode = 11
+        versionName = "0.1.1"
     }
 
     // Android Auto: the whole app on the car's own screen (AutoWhole.kt), or with OUISPY_CAR_LISTS=1 the map behind Google's
@@ -40,10 +40,27 @@ android {
     defaultConfig.manifestPlaceholders["carCategory"] = if (carLists) "POI" else "NAVIGATION"
     defaultConfig.manifestPlaceholders["carWhole"] = "${!carLists}"
 
+    val ksPath = System.getenv("KEYSTORE_PATH")
+    val ksPass = System.getenv("KEYSTORE_PASSWORD")
+    val kAlias = System.getenv("KEY_ALIAS")
+    val kPass = System.getenv("KEY_PASSWORD")
+    val hasReleaseKey = !ksPath.isNullOrBlank() && !ksPass.isNullOrBlank() && !kAlias.isNullOrBlank() && !kPass.isNullOrBlank() && file(ksPath).exists()
+
+    signingConfigs {
+        if (hasReleaseKey) {
+            create("release") {
+                storeFile = file(ksPath!!)
+                storePassword = ksPass
+                keyAlias = kAlias
+                keyPassword = kPass
+            }
+        }
+    }
+
     buildTypes {
         release {
-            // signed again with the release key once packaged, on the build Mac (the file's first lines)
-            signingConfig = signingConfigs.getByName("debug")
+            // Use the dedicated release keystore when configured (e.g. CI secrets); fall back to debug for local dev builds.
+            signingConfig = if (hasReleaseKey) signingConfigs.getByName("release") else signingConfigs.getByName("debug")
         }
     }
 }

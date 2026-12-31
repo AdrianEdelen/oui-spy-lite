@@ -93,23 +93,27 @@ static bool any_ci(const char *desc, const char *match, const char *const *terms
 uint8_t rb_buzz_classify(const char *desc, const char *match)
 {
     static const char *const k_flock[] = {
-        "flock", "alpr", "penguin", "fs ext", "raven", "pigvision", "genetec",
-        "09c8", "e8ccbb38", "b4:1e:52", "b41e52", "58:8e:81", "588e81", "82:6b:f2", "826bf2",
+        "flock", "alpr", "penguin", "fs ext", "fs-", "raven", "pigvision", "genetec", "plate reader",
+        "09c8", "e8ccbb38", "3100", "3200", "3300", "3400", "3500",
+        "b4:1e:52", "b41e52", "58:8e:81", "588e81", "82:6b:f2", "826bf2",
+        "00:bf:15", "00bf15", "0c:bf:15", "0cbf15",
     };
     static const char *const k_police[] = {
         "axon", "taser", "motorola", "i-pro", "ipro", "watchguard", "digital ally",
-        "bodyworn", "shotspotter", "police", "body cam", "fe6b", "fe6c",
+        "bodyworn", "shotspotter", "police", "body cam", "bwc",
+        "00:25:df", "0025df", "d4:2d:c5", "d42dc5", "034d", "fc81", "fe6b", "fe6c",
     };
     static const char *const k_glasses[] = {
-        "meta", "ray-ban", "rayban", "oakley", "spectacles", "snap", "even realities",
+        "meta", "ray-ban", "rayban", "wayfarer", "oakley", "spectacles", "snap", "even realities",
         "vuzix", "gopro", "insta360", "plaud", "wearable", "glasses",
+        "0d53", "fd5f", "03c2", "fe45",
     };
     static const char *const k_tracker[] = {
         "airtag", "find my", "find hub", "smarttag", "tile", "chipolo", "pebblebee",
-        "dult", "tracker", "airpods", "fd5a", "fd59", "feed", "feec", "fcb2",
+        "dult", "tracker", "airpods", "004c:1219", "feaa:4", "fd5a", "fd59", "feed", "feec", "fcb2",
     };
     static const char *const k_drone[] = {
-        "drone", "remote id", "dji", "skydio", "parrot", "teal", "fffa", "08aa",
+        "drone", "remote id", "dji", "skydio", "parrot", "teal", "fffa", "08aa", "rid",
     };
     if (any_ci(desc, match, k_flock, sizeof(k_flock) / sizeof(k_flock[0]))) return RB_CAT_FLOCK;
     if (any_ci(desc, match, k_police, sizeof(k_police) / sizeof(k_police[0]))) return RB_CAT_POLICE;

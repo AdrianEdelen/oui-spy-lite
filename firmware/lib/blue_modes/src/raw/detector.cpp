@@ -4100,6 +4100,7 @@ class MyAdvertisedDeviceCallbacks: public NimBLEAdvertisedDeviceCallbacks {
         // trigger.
 
         if (matchFound) {
+            char detMatch[18] = "";
 #ifdef BOARD_OUISPY_RECON
             // A DroneScout bridge (filterHits names it): listed and reported, never an alert. It
             // pings every few seconds, and the ladder below would beep for each one.
@@ -4113,15 +4114,14 @@ class MyAdvertisedDeviceCallbacks: public NimBLEAdvertisedDeviceCallbacks {
                 String id;
                 resolveMatchedFilterMeta(advertisedDevice, mac, t, id);
                 uint8_t ft = (uint8_t)t;
-                char match[18];
-                if (ft == RB_FT_CID) snprintf(match, sizeof(match), "%04X", cid);
-                else if (ft == RB_FT_SVC && svc == 0xFEAA && id.indexOf(':') > 0) strlcpy(match, id.c_str(), sizeof(match));  // Find Hub: "FEAA:40"
-                else if (ft == RB_FT_SVC) snprintf(match, sizeof(match), "%04X", svc);
-                else if (ft == RB_FT_OUI) { String o = mac.substring(0, 8); o.replace(":", ""); o.toUpperCase(); strlcpy(match, o.c_str(), sizeof(match)); }
-                else if (ft == RB_FT_MAC) strlcpy(match, mac.c_str(), sizeof(match));
-                else if (ft == RB_FT_NAME || ft == RB_FT_META) strlcpy(match, m, sizeof(match));
-                else { id.toUpperCase(); strlcpy(match, id.c_str(), sizeof(match)); }
-                rb_detection(mac.c_str(), match, matchedDescription.c_str(), rssi, ft, false);
+                if (ft == RB_FT_CID) snprintf(detMatch, sizeof(detMatch), "%04X", cid);
+                else if (ft == RB_FT_SVC && svc == 0xFEAA && id.indexOf(':') > 0) strlcpy(detMatch, id.c_str(), sizeof(detMatch));  // Find Hub: "FEAA:40"
+                else if (ft == RB_FT_SVC) snprintf(detMatch, sizeof(detMatch), "%04X", svc);
+                else if (ft == RB_FT_OUI) { String o = mac.substring(0, 8); o.replace(":", ""); o.toUpperCase(); strlcpy(detMatch, o.c_str(), sizeof(detMatch)); }
+                else if (ft == RB_FT_MAC) strlcpy(detMatch, mac.c_str(), sizeof(detMatch));
+                else if (ft == RB_FT_NAME || ft == RB_FT_META) strlcpy(detMatch, m, sizeof(detMatch));
+                else { id.toUpperCase(); strlcpy(detMatch, id.c_str(), sizeof(detMatch)); }
+                rb_detection(mac.c_str(), detMatch, matchedDescription.c_str(), rssi, ft, false);
             }
 #endif
             // Feed the BLE session subsystem BEFORE the existing beep/flash
@@ -4153,7 +4153,7 @@ class MyAdvertisedDeviceCallbacks: public NimBLEAdvertisedDeviceCallbacks {
                         newMatchFound = true;
                         
 #ifdef BOARD_OUISPY_RECON
-                        if (!quiet) beepAskCat(3, rb_buzz_classify(matchedDescription.c_str(), mac.c_str()));    // played from loop(), not in this host task
+                        if (!quiet) beepAskCat(3, rb_buzz_classify(matchedDescription.c_str(), detMatch[0] ? detMatch : mac.c_str()));    // played from loop(), not in this host task
 #else
                         threeBeeps();
 #endif
@@ -4227,7 +4227,7 @@ class MyAdvertisedDeviceCallbacks: public NimBLEAdvertisedDeviceCallbacks {
                 newMatchFound = true;
                 
 #ifdef BOARD_OUISPY_RECON
-                if (!quiet) beepAskCat(3, rb_buzz_classify(matchedDescription.c_str(), mac.c_str()));    // played from loop(), not in this host task
+                if (!quiet) beepAskCat(3, rb_buzz_classify(matchedDescription.c_str(), detMatch[0] ? detMatch : mac.c_str()));    // played from loop(), not in this host task
 #else
                 threeBeeps();
 #endif

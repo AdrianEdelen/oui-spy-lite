@@ -1,6 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io' show Platform, ProcessSignal, exit;
+import 'dart:io' show ProcessSignal, exit;
 import 'dart:math' as math;
 import 'dart:ui' show AppExitResponse;
 
@@ -75,29 +75,16 @@ import 'data/wardrive.dart';
 import 'data/watch.dart';
 import 'header_ink.dart';
 import 'car_pace.dart';
-import 'icons.dart' show artFor, iconFor, labelMark;
 import 'theme.dart';
-import 'views/update_banner.dart';
 import 'views/search_view.dart';
 import 'views/alerts_view.dart';
 import 'views/car_view.dart';
 import 'views/common.dart' show agoText;
-import 'views/devices_view.dart';
-import 'views/adsb_module.dart';
-import 'views/drones_view.dart';
-import 'views/fpv_view.dart';
-import 'views/fleet_view.dart';
 import 'views/map_view.dart';
-import 'views/mcp_view.dart';
 import 'views/pin_box.dart';
 import 'views/sdr_view.dart';
-import 'views/settings_view.dart';
 import 'views/theme_picker.dart' show askReconTheme, followReconTheme, stepAppTheme;
-import 'views/usb_boards.dart' show usbInUseName;
-import 'views/talk_view.dart' show TalkView, talkTab;
 import 'views/shown.dart';
-import 'views/freedriver_view.dart' show openFreedriver;
-import 'views/probes_live_view.dart' show openProbesLive;
 import 'views/follow_view.dart' show wireFollow;
 import 'views/air_map.dart' show AirFeed;
 import 'views/lite_settings_view.dart';
@@ -786,6 +773,11 @@ Future<void> main() async {
   };
   // the Recon on the link, each time it comes: its S3's and its C5's builds against the app's
   LocalMesh.onSelf = (mesh) => unawaited(ReconFw.I.check(mesh));
+  Board.I.onLiteFwReady = () {
+    unawaited(Board.I.syncBuzzCatsMask(Board.catMaskFromSettings(App.I.s)));
+    unawaited(Board.I.send('blescan'));
+    unawaited(Board.I.send('det'));
+  };
   Wardrive.I.onSaved = (w) => m.toast('${w.label} saved');
   // a desktop swapping itself for a new version: what waits is written before it quits (and on
   // Linux its Bluetooth links let go: BlueZ would hold them past it)
@@ -1155,6 +1147,8 @@ class ReconFrame extends StatelessWidget {
                   ],
                 ),
               ),
+              if (banner && m.alertsUnacked > 0 && m.alerts.isNotEmpty)
+                Padding(padding: const EdgeInsets.only(top: 8), child: _AlertBanner(pulse: pulse)),
               Expanded(child: body),
             ],
           ),
@@ -1256,179 +1250,6 @@ Widget _deskCap(double? maxWidth, Widget child) => desktopApp && maxWidth != nul
     ? Align(alignment: Alignment.topCenter, child: ConstrainedBox(constraints: BoxConstraints(maxWidth: maxWidth), child: child))
     : child;
 
-class _TopBar extends StatelessWidget {
-  const _TopBar({required this.pulse, this.leading, this.trailing});
-  final Animation<double> pulse;
-  final Widget? leading, trailing; // the band's two ends: the bell and settings, or a page's back and its action
-  @override
-  Widget build(BuildContext context) {
-    final m = App.I.m;
-    final (String state, Color c) = _status(m);
-    final down = c == C.red;
-    final live = isLive(m);
-    // cut out of the art like the title: a black outline round the letters
-    const cut = [
-      Shadow(color: C.bg, blurRadius: 0, offset: Offset(1.2, 0)),
-      Shadow(color: C.bg, blurRadius: 0, offset: Offset(-1.2, 0)),
-      Shadow(color: C.bg, blurRadius: 0, offset: Offset(0, 1.2)),
-      Shadow(color: C.bg, blurRadius: 0, offset: Offset(0, -1.2)),
-      Shadow(color: C.bg, blurRadius: 3),
-    ];
-    final status = GestureDetector(
-      onTap: () => openSettings(context),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          if (!live) ...[
-            // its own layer: each step of the pulse draws the dot again, not the screen round it
-            RepaintBoundary(
-              child: AnimatedBuilder(
-                animation: pulse,
-                builder: (_, _) => Container(
-                  padding: const EdgeInsets.all(1.5),
-                  decoration: const BoxDecoration(color: C.bg, shape: BoxShape.circle),
-                  child: Dot(c.withValues(alpha: down ? 0.45 + 0.55 * math.sin(pulse.value * 2 * math.pi).abs() : 1), size: 6),
-                ),
-              ),
-            ),
-            const SizedBox(width: 6),
-          ],
-          Text(
-            state.toUpperCase(),
-            style: TextStyle(fontFamily: mono, color: c, fontSize: 9.5, fontWeight: FontWeight.w600, letterSpacing: 1.6, shadows: cut),
-          ),
-        ],
-      ),
-    );
-    // the band's ends (16 % of the header's width each side)
-    final end = _hw(context) * 0.16;
-    // ringing while alerts wait; their number is on the moon
-    final bell = _RoundBtn(m.alertsUnacked > 0 ? PhF.bellRinging : Ph.bell, m.alertsUnacked > 0 ? C.hot : C.text, () => openAlerts(context));
-    // none on Settings itself: there it could only open Settings again
-    final gear =
-        trailing ??
-        (ModalRoute.settingsOf(context)?.name == settingsRoute ? const SizedBox.shrink() : _RoundBtn(Ph.gearSix, C.text, () => openSettings(context)));
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        // a phone: the title over the band; a desktop: one band, the title at its left
-        if (!desktopApp)
-          SizedBox(
-            height: _titleH(context),
-            child: Align(alignment: Alignment.bottomCenter, child: TitleArt(width: _titleW(context))),
-          ),
-        SizedBox(
-          height: _barH(context),
-          child: desktopApp
-              ? Row(
-                  children: [
-                    const SizedBox(width: 16),
-                    ?leading,
-                    const Spacer(),
-                    // beside a side rail the bell and the gear are at its foot; a page's own
-                    // action stays here, left of the title
-                    if (!RailTabs.on(context)) ...[
-                      if (leading == null) ...[bell, const SizedBox(width: 10)],
-                      gear,
-                      const SizedBox(width: 14),
-                    ] else if (trailing != null) ...[trailing!, const SizedBox(width: 14)],
-                    // the title at the band's right
-                    const TitleArt(width: _deskTitleW),
-                    const SizedBox(width: 16),
-                  ],
-                )
-              : Row(
-                  children: [
-                    SizedBox(width: end, child: Center(child: leading ?? bell)),
-                    const Spacer(),
-                    SizedBox(width: end, child: Center(child: gear)),
-                  ],
-                ),
-        ),
-        // under the moon, low profile: the connections that are live
-        SizedBox(
-          height: _connH,
-          child: Center(
-            // live: the moon (and with a Recon the mountains) says so, and this names the connections;
-            // otherwise the state (searching, connecting, home down) in its color
-            child: live && m.liveConns.isNotEmpty
-                ? Container(
-                    // black, cut out of a strip of the theme's accent, lit along its top: it
-                    // stands out at the mountains' foot
-                    padding: const EdgeInsets.symmetric(horizontal: 8),
-                    decoration: BoxDecoration(gradient: HeaderInk.strip(), borderRadius: BorderRadius.circular(2)),
-                    child: Text(
-                      [for (final c in m.liveConns) _connName(c).toUpperCase()].join('   |   '),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(fontFamily: mono, color: HeaderInk.stripInk, fontSize: 10, fontWeight: FontWeight.w800, letterSpacing: 1.6, height: 1.3),
-                    ),
-                  )
-                : live
-                ? null
-                : status,
-          ),
-        ),
-      ],
-    );
-  }
-}
-
-const _connH = 14.0; // the live connections' line under the band
-
-/// A live connection as the header names it: on a computer the board on USB by its own name too
-/// (several can be plugged in at once; Settings > Connections picks which the app uses).
-String _connName(Conn c) {
-  final n = desktopApp && c.key == 'usb' ? usbInUseName() : '';
-  return n.isEmpty ? c.title : '${c.title} · $n';
-}
-
-/// Everything the header shows of the model, and of the links and settings it reads with it
-/// (the status, the live connections, the bell and the alert banner): the header is drawn
-/// again when this changes.
-String _frameSig(Model m, bool banner) {
-  final a = m.alerts.isEmpty ? null : m.alerts.first;
-  final d = a?.det;
-  return [
-    m.link,
-    m.mode,
-    m.lastError.startsWith('looking'),
-    isLive(m),
-    for (final c in m.liveConns) _connName(c),
-    m.alertsUnacked,
-    m.muteAll,
-    m.alerts.length,
-    if (banner && d != null) ...[identityHashCode(a), m.labelOf(d.mac, d.descr), m.nodeName(d.node), d.rssi],
-    App.I.usb == null,
-    App.I.s.useDash,
-    App.I.dash.c.up,
-    bleAdapter.value,
-    App.I.s.bleId.isNotEmpty,
-    App.I.s.useBle,
-  ].join('|');
-}
-
-/// An icon button on a dark disc, so it reads over the art.
-class _RoundBtn extends StatelessWidget {
-  const _RoundBtn(this.icon, this.color, this.onTap);
-  final IconData icon;
-  final Color color;
-  final VoidCallback onTap;
-  @override
-  Widget build(BuildContext context) => Padding(
-    padding: EdgeInsets.zero,
-    child: Material(
-      color: C.bg.withValues(alpha: 0.85),
-      shape: const CircleBorder(side: BorderSide(color: C.line2)),
-      clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        onTap: onTap,
-        child: SizedBox(width: 40, height: 40, child: Icon(icon, size: 20, color: color)),
-      ),
-    ),
-  );
-}
-
 /// The board's own OUI SPY RECON banner (tool/make_title_art.py), cut out of the art
 /// behind it by a black outline: OUI SPY in the theme's title colour (RECON's: the text color),
 /// RECON in its accent, as the Recon's header prints a name and its app; each lit along its
@@ -1497,24 +1318,6 @@ class _TitlePart extends CustomClipper<Rect> {
 /// The link is up and the mesh is live (the status reads LIVE).
 /// Live when at least one connection is up with real data from a home that is talking.
 bool isLive(Model m) => m.conns.values.any((c) => c.live);
-
-/// Runs the header's [pulse] while [need] (something on screen pulses with it) and stops it
-/// otherwise. A controller left repeating asks for a frame at the display's rate for as long
-/// as the app is open, and every one of those frames drew the whole screen again (the maps
-/// and all), though nothing pulsed while live and no alert was up.
-void _pulseFor(Animation<double> pulse, bool need) {
-  if (pulse is! AnimationController || need == pulse.isAnimating) return;
-  WidgetsBinding.instance.addPostFrameCallback((_) {
-    try {
-      if (need && !pulse.isAnimating) {
-        pulse.repeat();
-      } else if (!need && pulse.isAnimating) {
-        pulse.stop();
-      }
-    } catch (_) {} // (gone with its page meanwhile)
-  });
-}
-
 
 /// The board's full moon as the live light: lit in the theme's colours when live (a sphere lit
 /// from its upper left, [HeaderInk.moon]), the pale moon's own grey shaded alike when not, its
@@ -1690,29 +1493,13 @@ class HeaderScene extends StatelessWidget {
 // centred, so the moon and the band keep their proportions instead of growing with the window.
 const _headerMaxW = 560.0;
 double _hw(BuildContext context) => math.min(MediaQuery.sizeOf(context).width, _headerMaxW);
-double _hx(BuildContext context) => (MediaQuery.sizeOf(context).width - _hw(context)) / 2;
-// header.png is 60 mm wide: 10 mm of rings fading up past the title, then the band (the moon, 6.4 mm), then the tail
-double _bandCentre(BuildContext context) => _hw(context) * (10.0 + 3.2) / 60;
-// the title (board banner, 1620 x 199) is centred above the band
-double _titleW(BuildContext context) => (_hw(context) * 0.8).clamp(240.0, 420.0);
-double _titleH(BuildContext context) => desktopApp ? 0 : _titleW(context) * 199 / 1620 + 6; // a tad of padding, then the moon right under it (a desktop: in the band)
-// a desktop's title, at the left of its one band
-const _deskTitleW = 220.0;
-// the moon: 4.6 mm across on the 60 mm strip (tool/make_header_art.py MOON_D)
-double _moonD(BuildContext context) => _hw(context) * 4.6 / 60;
-double _barH(BuildContext context) => desktopApp ? 52 : (_hw(context) * 6.4 / 60).clamp(46.0, 60.0);
-
-/// Talk's badge: chat messages heard since the chat was last on view.
-Widget _chatBadge() => _Badge(TalkChat.I.unread, C.accent, ink: C.bg);
-
 /// The number on the moon: the alerts not yet seen ([ReconFrame]).
 const moonCountKey = ValueKey('moon count');
 
 class _Badge extends StatelessWidget {
-  const _Badge(this.n, this.c, {this.ink = Colors.white, this.exact = false, super.key});
+  const _Badge(this.n, this.c);
   final int n;
-  final Color c, ink;
-  final bool exact; // every digit (the moon's), never 99+
+  final Color c;
   @override
   Widget build(BuildContext context) => Container(
     constraints: const BoxConstraints(minWidth: 17),
@@ -1723,9 +1510,9 @@ class _Badge extends StatelessWidget {
       border: Border.all(color: C.bg, width: 1.5),
     ),
     child: Text(
-      n > 99 && !exact ? '99+' : '$n',
+      n > 99 ? '99+' : '$n',
       textAlign: TextAlign.center,
-      style: TextStyle(fontFamily: sans, color: ink, fontSize: 10, fontWeight: FontWeight.w700),
+      style: const TextStyle(fontFamily: sans, color: Colors.white, fontSize: 10, fontWeight: FontWeight.w700),
     ),
   );
 }
@@ -1872,123 +1659,17 @@ bool get desktopApp => switch (defaultTargetPlatform) {
 /// screen, which shows a small window scaled down): one thin status bar in place of the header,
 /// the search bar only when asked for, a slim tab bar of names.
 bool pocketScreen(BuildContext context) => desktopApp && MediaQuery.sizeOf(context).height < 400;
-const _pocketBarH = 26.0;
 const _pocketNavH = 26.0;
 
 /// A pocket window's search bar is shown while this is on (its magnifier, Ctrl+F) or while
 /// there is a query.
 final pocketSearch = ValueNotifier<bool>(false);
 
-/// A magnifier tapped: the search bar there to type in, or gone with its query.
-void _searchTap() {
-  if (!pocketSearch.value) return showSearch();
-  pocketSearch.value = false;
-  searchQuery.value = '';
-  searchFocus.unfocus();
-}
-
 /// Ctrl+F: the search bar, typed into at once (a pocket window shows it first).
 void showSearch() {
   pocketSearch.value = true;
   WidgetsBinding.instance.addPostFrameCallback((_) => searchFocus.requestFocus());
   searchFocus.requestFocus();
-}
-
-/// The search bar and its counts: always on a normal window; on a pocket one and on a car's screen
-/// only while asked for or while there is a query.
-class _SearchGate extends StatelessWidget {
-  const _SearchGate({required this.child});
-  final Widget child;
-  @override
-  Widget build(BuildContext context) {
-    if (!pocketScreen(context) && !CarScreen.I.on) return child;
-    return ListenableBuilder(
-      listenable: Listenable.merge([pocketSearch, searchQuery]),
-      builder: (context, _) => pocketSearch.value || searchQuery.value.isNotEmpty ? child : const SizedBox.shrink(),
-    );
-  }
-}
-
-/// A pocket window's header: the status (or the live connections) at the left; search, the bell
-/// and settings (or a page's back and its action) small at the right; a silk rule under it.
-class _PocketBar extends StatelessWidget {
-  const _PocketBar({required this.pulse, this.leading, this.trailing});
-  final Animation<double> pulse;
-  final Widget? leading, trailing;
-
-  static Widget _btn(IconData icon, Color color, VoidCallback onTap, String tip) => IconButton(
-    onPressed: onTap,
-    tooltip: tip,
-    icon: Icon(icon, size: 16, color: color),
-    padding: EdgeInsets.zero,
-    visualDensity: VisualDensity.compact,
-    constraints: const BoxConstraints.tightFor(width: 28, height: _pocketBarH - 2),
-  );
-
-  // a page's own button (back, its action) drawn for the 40 px header: shrunk to fit
-  static Widget _fit(Widget w) => SizedBox(height: _pocketBarH - 2, child: FittedBox(fit: BoxFit.scaleDown, child: w));
-
-  @override
-  Widget build(BuildContext context) {
-    final m = App.I.m;
-    final (String state, Color c) = _status(m);
-    final down = c == C.red;
-    final live = isLive(m);
-    final Widget status = live && m.liveConns.isNotEmpty
-        ? Text(
-            [for (final x in m.liveConns) x.title.toUpperCase()].join(' | '),
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(fontFamily: mono, color: C.accent, fontSize: 9.5, fontWeight: FontWeight.w700, letterSpacing: 1.2),
-          )
-        : Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              RepaintBoundary(
-                child: AnimatedBuilder(
-                  animation: pulse,
-                  builder: (_, _) => Dot(c.withValues(alpha: down ? 0.45 + 0.55 * math.sin(pulse.value * 2 * math.pi).abs() : 1), size: 6),
-                ),
-              ),
-              const SizedBox(width: 5),
-              Flexible(
-                child: Text(
-                  state.toUpperCase(),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(fontFamily: mono, color: c, fontSize: 9.5, fontWeight: FontWeight.w700, letterSpacing: 1.2),
-                ),
-              ),
-            ],
-          );
-    return Container(
-      height: _pocketBarH,
-      decoration: const BoxDecoration(color: C.bg, border: Border(bottom: BorderSide(color: C.silkLine))),
-      child: Row(
-        children: [
-          const SizedBox(width: 4),
-          if (leading != null) ...[_fit(leading!), const SizedBox(width: 6)] else const SizedBox(width: 4),
-          Expanded(child: Align(alignment: Alignment.centerLeft, child: status)),
-          if (leading == null) ...[
-            ValueListenableBuilder<bool>(
-              valueListenable: pocketSearch,
-              builder: (context, on, _) => _btn(Ph.magnifyingGlass, on ? C.accent : C.text, _searchTap, 'Search'),
-            ),
-            Stack(
-              clipBehavior: Clip.none,
-              children: [
-                _btn(m.alertsUnacked > 0 ? PhF.bellRinging : Ph.bell, m.alertsUnacked > 0 ? C.hot : C.text, () => openAlerts(context), 'Alerts'),
-                // this bar has no moon: the moon's number here, as it wears it
-                if (m.alertsUnacked > 0) Positioned(right: 0, top: 0, child: IgnorePointer(child: _Badge(m.alertsUnacked, C.red, exact: true))),
-              ],
-            ),
-          ],
-          if (trailing != null) _fit(trailing!) else if (leading == null) _btn(Ph.gearSix, C.text, () => openSettings(context), 'Settings'),
-          const SizedBox(width: 4),
-        ],
-      ),
-    );
-  }
 }
 
 /// Keyboard use on a desktop (the CardputerZero's keys, Tab and the arrows): a flat outline round
@@ -2165,12 +1846,11 @@ BoxDecoration railGround({bool rail = false}) => _navGround(rail: rail);
 
 /// The tabs down the left side of a wide window: the bottom bar's cells, stacked.
 class _SideRail extends StatelessWidget {
-  const _SideRail({required this.tabs, required this.tab, required this.onTap, this.off = const {}});
+  const _SideRail({required this.tabs, required this.tab, required this.onTap});
   static const width = 84.0;
   final List<_Tab> tabs;
   final int tab;
   final ValueChanged<int> onTap;
-  final Set<int> off;
   @override
   Widget build(BuildContext context) => SelectBuilder<(int, int)>(
     listenable: Listenable.merge([App.I.m, reconTheme]),
@@ -2194,7 +1874,6 @@ class _SideRail extends StatelessWidget {
                           label: tabs[i].label,
                           lit: tab == i,
                           tip: '${tabs[i].label}   ${deskKey('${i + 1}')}',
-                          off: off.contains(i),
                           onTap: () => onTap(i),
                           icon: (c) => Icon(tab == i ? tabs[i].on : tabs[i].icon, size: _railIcon, color: c),
                         ),
@@ -2288,11 +1967,10 @@ Widget _railCell({
 }
 
 class _BottomNav extends StatelessWidget {
-  const _BottomNav({required this.tabs, required this.tab, required this.onTap, this.off = const {}});
+  const _BottomNav({required this.tabs, required this.tab, required this.onTap});
   final List<_Tab> tabs;
   final int tab;
   final ValueChanged<int> onTap;
-  final Set<int> off;
   @override
   Widget build(BuildContext context) => SelectBuilder<int>(
     listenable: reconTheme,
@@ -2321,7 +1999,7 @@ class _BottomNav extends StatelessWidget {
         child: SizedBox(
           height: 54,
           child: Row(
-            children: [for (var i = 0; i < tabs.length; i++) Expanded(child: _navCell(tabs, i, tab, m, onTap, rail: false, off: off.contains(i)))],
+            children: [for (var i = 0; i < tabs.length; i++) Expanded(child: _navCell(tabs, i, tab, m, onTap, rail: false))],
           ),
         ),
       ),
@@ -2329,10 +2007,9 @@ class _BottomNav extends StatelessWidget {
   }
 
   Widget _pocketCell(int i) {
-    final dead = off.contains(i);
     final on = tab == i;
     return InkWell(
-      onTap: dead ? null : () => onTap(i),
+      onTap: () => onTap(i),
       child: Stack(
         children: [
           Positioned(top: 0, left: 10, right: 10, height: 2, child: ColoredBox(color: on ? C.accent : Colors.transparent)),
@@ -2348,7 +2025,7 @@ class _BottomNav extends StatelessWidget {
                   fontSize: 11.5,
                   fontWeight: on ? FontWeight.w600 : FontWeight.w500,
                   letterSpacing: 0,
-                  color: dead ? C.off : (on ? C.accent : C.muted),
+                  color: on ? C.accent : C.muted,
                 ),
               ),
             ),

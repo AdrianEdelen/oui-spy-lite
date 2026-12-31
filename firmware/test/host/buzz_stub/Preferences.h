@@ -7,7 +7,7 @@
 #include <map>
 #include <string>
 struct BuzzNvs {
-    std::map<std::string, std::map<std::string, uint8_t>> ns;
+    std::map<std::string, std::map<std::string, uint16_t>> ns;
     bool full = false;
     int writes = 0;
 };
@@ -44,5 +44,41 @@ public:
         g_nvs.writes++;
         m[k] = v ? 1 : 0;
         return 1;
+    }
+    uint8_t getUChar(const char *k, uint8_t def = 0)
+    {
+        if (!started) return def;
+        auto &m = g_nvs.ns[n];
+        auto it = m.find(k);
+        return it == m.end() ? def : (uint8_t)it->second;
+    }
+    size_t putUChar(const char *k, uint8_t v)
+    {
+        if (!started || ro) return 0;
+        auto &m = g_nvs.ns[n];
+        auto it = m.find(k);
+        if (it != m.end() && it->second == v) return 1;
+        if (g_nvs.full) return 0;
+        g_nvs.writes++;
+        m[k] = v;
+        return 1;
+    }
+    uint16_t getUShort(const char *k, uint16_t def = 0)
+    {
+        if (!started) return def;
+        auto &m = g_nvs.ns[n];
+        auto it = m.find(k);
+        return it == m.end() ? def : it->second;
+    }
+    size_t putUShort(const char *k, uint16_t v)
+    {
+        if (!started || ro) return 0;
+        auto &m = g_nvs.ns[n];
+        auto it = m.find(k);
+        if (it != m.end() && it->second == v) return 2;
+        if (g_nvs.full) return 0;
+        g_nvs.writes++;
+        m[k] = v;
+        return 2;
     }
 };

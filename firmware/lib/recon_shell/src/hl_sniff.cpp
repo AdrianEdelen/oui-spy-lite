@@ -371,9 +371,17 @@ static bool wfSsidHasCi(const uint8_t *ss, size_t sn, const char *needle) {
 }
 
 static void wfPush(const uint8_t *mac, int8_t rssi, uint8_t cat, const char *match, const char *desc) {
-    portENTER_CRITICAL_ISR(&s_wfqMux);
+    portENTER_CRITICAL(&s_wfqMux);
     uint32_t h = s_wfqHead;
-    if (h - s_wfqTail < WFQ_N) {
+    uint32_t t = s_wfqTail;
+    bool queued = false;
+    for (uint32_t i = t; i != h; ++i) {
+        if (!memcmp(s_wfq[i % WFQ_N].mac, mac, 6)) {
+            queued = true;
+            break;
+        }
+    }
+    if (!queued && (h - t) < WFQ_N) {
         WifiHit &w = s_wfq[h % WFQ_N];
         memcpy(w.mac, mac, 6);
         w.rssi = rssi;
@@ -382,7 +390,7 @@ static void wfPush(const uint8_t *mac, int8_t rssi, uint8_t cat, const char *mat
         strlcpy(w.desc, desc, sizeof(w.desc));
         s_wfqHead = h + 1;
     }
-    portEXIT_CRITICAL_ISR(&s_wfqMux);
+    portEXIT_CRITICAL(&s_wfqMux);
 }
 
 static void wfCheckMgmt(const uint8_t *f, int len, uint8_t sub, int8_t rssi) {
@@ -552,11 +560,14 @@ static void setFilter(uint32_t mask)
     esp_wifi_set_promiscuous_filter(&f);
 }
 
+static bool wifiDetWants(void) { return (s_wifiFlockOn || s_wifiPoliceOn) && !strcmp(blue_running_id(), "detector"); }
+
 /* The capture's or the PCAP mode's lock, FOXHUNTER's target's channel, else the hops (hs_plan). */
 static uint16_t plan(const PcapCfg &pc)
 {
     bool cap = capWifi();
     uint16_t wd = (uint16_t)((wdOn() ? wdMask2g() : 0) | (ridWifi() ? RID_CH_BIT : 0));
+    if (!wd && wifiDetWants()) wd = 0x07FF;                  /* channels 1-11 for Wi-Fi Flock/Police detection */
     return hs_plan(cap, cap ? rb_cap_cfg().lock : 0, pc.on ? pc.lock : 0, wd, pcapChannels(pc),
                    s_foxWants ? hs_fox_plan(&s_fox) : 0);
 }
@@ -591,6 +602,7 @@ static void start(uint32_t now, const PcapCfg &pc)
         if (pc.on) strlcat(what, *what ? ", pcap" : "pcap", sizeof what);
         if (s_foxWants && !s_foxProbe) strlcat(what, *what ? ", fox" : "fox", sizeof what);
         if (s_foxWants && s_foxProbe) strlcat(what, *what ? ", probe hunt" : "probe hunt", sizeof what);
+        if (wifiDetWants()) strlcat(what, *what ? ", wifi det" : "wifi det", sizeof what);
         ::Serial.printf("[WIFI] the board sniffs 2.4 GHz itself (%s)\n", what);
     }
 }
@@ -620,7 +632,7 @@ void hl_sniff_tick(void)
     s_pcapFt = pc.on ? pc.ft : 0;
     s_dwell = pc.on ? (pc.dwell < 50 ? 50 : pc.dwell > 1000 ? 1000 : pc.dwell) : DWELL_MS;
     bool sniffs = modeSniffs();
-    bool want = (wdOn() || capWifi() || pc.on || s_foxWants || ridWifi()) && !sniffs;
+    bool want = (wdOn() || capWifi() || pc.on || s_foxWants || ridWifi() || wifiDetWants()) && !sniffs;
     if (s_on) {
         bool held = false;
         esp_wifi_get_promiscuous(&held);

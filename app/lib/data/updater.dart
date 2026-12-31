@@ -42,8 +42,8 @@ import 'update_source.dart';
 
 export 'update_source.dart' show FoundRelease, publicRepo;
 
-const appVersion = '0.2.359';
-const appBuild = 361;
+const appVersion = '0.1.1';
+const appBuild = 11;
 
 class Updater extends ChangeNotifier {
   Updater._();

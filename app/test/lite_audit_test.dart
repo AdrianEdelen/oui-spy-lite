@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -11,12 +12,15 @@ import 'package:ouispy_mesh/data/blue_modes.dart';
 import 'package:ouispy_mesh/data/dashboard.dart';
 import 'package:ouispy_mesh/data/det_kinds.dart';
 import 'package:ouispy_mesh/data/firmware.dart';
+import 'package:ouispy_mesh/data/local_mesh.dart';
 import 'package:ouispy_mesh/data/model.dart';
 import 'package:ouispy_mesh/data/settings.dart';
 import 'package:ouispy_mesh/data/sounds.dart';
 import 'package:ouispy_mesh/data/tones.dart';
+import 'package:ouispy_mesh/data/usb_link.dart';
 import 'package:ouispy_mesh/main.dart';
 import 'package:ouispy_mesh/theme.dart';
+import 'package:ouispy_mesh/views/lite_firmware_view.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 Det _det({
@@ -186,14 +190,22 @@ void main() {
     expect(res.err, isNull);
   });
 
-  test('5. Board.feed parses TLM bvol/bmask and OK buzzvol / OK buzzcat', () {
+  test('5. Board guards Lite setters on stock FW and parses TLM bvol/bmask/bon/lon, OK audio, OK blescan', () async {
     final b = Board.I;
     b.reset();
     expect(b.hasLiteFw, isFalse);
 
-    b.feed('TLM {"kind":"ouispyblue","bvol":45,"bmask":127,"app":"detector"}');
+    // Stock FW guard: mutating volume or category before Lite FW is detected must be rejected.
+    expect(await b.setBuzzVol(50), isFalse);
+    expect(b.buzzVol, isNull);
+    expect(await b.setBuzzCat('flock', false), isFalse);
+    expect(b.hasLiteFw, isFalse);
+
+    b.feed('TLM {"kind":"ouispyblue","bvol":45,"bmask":127,"bon":1,"lon":0,"app":"detector"}');
     expect(b.buzzVol, 45);
     expect(b.buzzCatMask, 127);
+    expect(b.buzzerOn, isTrue);
+    expect(b.ledOn, isFalse);
     expect(b.hasLiteFw, isTrue);
     expect(b.buzzCatOn(0), isTrue);
     expect(b.buzzCatOn(6), isTrue);
@@ -206,6 +218,13 @@ void main() {
     expect(b.buzzCatOn(0), isTrue);
     expect(b.buzzCatOn(5), isTrue);
     expect(b.buzzCatOn(6), isFalse);
+
+    b.feed('OK audio buzzer=0 led=1');
+    expect(b.buzzerOn, isFalse);
+    expect(b.ledOn, isTrue);
+
+    b.feed('OK blescan 50 % active');
+    expect(b.bleScanPct, 50);
   });
 
   test('6. bundled firmware manifest has only ouispyblue and FwImage.parse accepts it', () {
@@ -230,9 +249,31 @@ void main() {
     expect(img.chip, 9);
     expect(img.elf, entry['elf']);
     expect(img.kind, 'ouispyblue');
+    if (entry['build'] != null) {
+      expect(img.build, entry['build']);
+    }
   });
 
-  testWidgets('7. 3-tab Shell renders Track, Map, Settings, switches tabs, and uses no assets/art clipart', (tester) async {
+  test('7. Board.catMaskFromSettings matches firmware RbAlertCat bit layout', () {
+    final s = Settings()
+      ..sndHit = false
+      ..sndFlock = true
+      ..sndPolice = false
+      ..sndGlasses = true
+      ..sndTracker = false
+      ..sndDrone = true
+      ..sndFollow = true;
+    final mask = Board.catMaskFromSettings(s);
+    expect(mask & (1 << 0), 0); // hit
+    expect(mask & (1 << 1), isNonZero); // flock
+    expect(mask & (1 << 2), 0); // police
+    expect(mask & (1 << 3), isNonZero); // glasses
+    expect(mask & (1 << 4), 0); // tracker
+    expect(mask & (1 << 5), isNonZero); // drone
+    expect(mask & (1 << 6), isNonZero); // follow
+  });
+
+  testWidgets('8. 3-tab Shell renders Track, Map, Settings, switches tabs, and uses no assets/art clipart', (tester) async {
     SharedPreferences.setMockInitialValues({});
     FlutterSecureStorage.setMockInitialValues({});
     final m = Model();
@@ -280,4 +321,108 @@ void main() {
     await tester.pump();
     expect(find.text('TrackBody'), findsOneWidget);
   });
+
+  testWidgets('9. Alert banner renders in ReconFrame when unacked alerts exist', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    FlutterSecureStorage.setMockInitialValues({});
+    final m = Model();
+    final s = Settings();
+    await s.load();
+    App.I = App.forTest(m, s, Dashboard(m, s));
+    applyReconTheme(reconThemeIndex(s.theme));
+    liteTab.value = 0;
+
+    await tester.pumpWidget(
+      const OuiSpyApp(
+        home: Shell(
+          pages: [
+            Center(child: Text('TrackBody')),
+            Center(child: Text('MapBody')),
+            Center(child: Text('SettingsBody')),
+          ],
+        ),
+      ),
+    );
+    await tester.pump();
+    expect(find.text('Flock / ALPR camera'), findsNothing);
+
+    m.ingestDet({
+      'id': 42,
+      'ts': 1700000100.0,
+      'node': 'OUI1',
+      'mac': 'B4:1E:52:11:22:33',
+      'type': 'OUI',
+      'match': 'B41E52',
+      'descr': 'Flock Safety ALPR camera',
+      'rssi': -52,
+      'is_new': true,
+    });
+    await tester.pump(const Duration(milliseconds: 150));
+    await tester.pump();
+    expect(find.text('Flock / ALPR camera'), findsOneWidget);
+  });
+
+  test('10. LocalMesh sets selfId from RST on a solo board before any TLM arrives', () async {
+    final link = _FakeLineLink();
+    final mesh = LocalMesh(Model(), link);
+    await mesh.start();
+    link.emit('RST {"node":"a1b2c3","fw":"Dec31 21:59:23U","role":"remote","ch":6}');
+    await Future<void>.delayed(Duration.zero);
+    expect(mesh.selfId, 'A1B2C3');
+    await mesh.stop();
+  });
+
+  testWidgets('11. LiteFirmwareView renders cleanly and explains why flashing is disabled offline', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    FlutterSecureStorage.setMockInitialValues({});
+    final m = Model();
+    final s = Settings();
+    await s.load();
+    Board.I.reset();
+    Board.I.detach();
+    App.I = App.forTest(m, s, Dashboard(m, s));
+    applyReconTheme(reconThemeIndex(s.theme));
+
+    await tester.pumpWidget(const OuiSpyApp(home: LiteFirmwareView()));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Board Firmware'), findsOneWidget);
+    expect(find.text('No board connected'), findsOneWidget);
+    expect(find.text('Connect your OUI-SPY via Bluetooth or USB in Settings first.'), findsOneWidget);
+  });
+}
+
+class _FakeLineLink implements LineLink {
+  final _lines = StreamController<String>.broadcast();
+  final _state = StreamController<bool>.broadcast();
+  bool _open = false;
+
+  @override
+  String get name => 'fake-usb';
+  @override
+  bool get open => _open;
+  @override
+  Stream<String> get lines => _lines.stream;
+  @override
+  Stream<bool> get state => _state.stream;
+
+  void emit(String line) => _lines.add(line);
+
+  @override
+  Future<bool> start() async {
+    _open = true;
+    _state.add(true);
+    return true;
+  }
+
+  @override
+  Future<void> stop() async {
+    _open = false;
+    _state.add(false);
+    await _lines.close();
+    await _state.close();
+  }
+
+  @override
+  Future<void> send(String line) async {}
 }
