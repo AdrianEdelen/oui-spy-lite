@@ -2,6 +2,22 @@
 
 All notable modifications in **OUI-SPY Lite** (GPLv3 derivative of `colonelpanichacks/oui-spy-recon` `0.2.359` and `colonelpanichacks/oui-spy-recon-blue`).
 
+## v0.2.0 (2026-12-31)
+
+### Firmware (`ouispyblue-lite.bin`)
+- Added read-only `diag` and on-demand `tlm` console commands to `rb_mesh.cpp`, emitting `DIAG {...}` JSON with chip revision/cores/MHz/flash MB, running OTA partition and pending-verify state, reset reason, last crash summary, uptime, heap/min/largest block, PSRAM, NVS stats, active mode/wardrive/filters, buzzer volume/mask/audio/LED state, and BLE scan duty/passive mode.
+- Added weak hooks `rb_crash_last` and `rb_scan_cap` so diagnostics work cleanly across board configurations without tight coupling.
+
+### Android App (`OUI-SPY Lite`, `com.ouispy.lite`)
+- **Quick Silence**: Persisted top-bar toggle that silences all app notifications/sounds and mutes the connected board's hardware piezo buzzer (remembering and restoring its prior buzzer state on unmute and re-applying across app restarts and USB/BLE reconnects). Toggling **Board Buzzer** back ON in Settings exits Quick Silence cleanly; the Track screen displays a clickable red banner while silenced.
+- **OUI-SPY Doctor** (`BoardDoctor` + `DoctorView`): In-app read-only 10-check diagnostics (**Settings → Board & Firmware → OUI-SPY Doctor**) verifying link/console, firmware identity, memory/NVS, reset/crash stability, BLE scan duty, detector/filters, live Wi-Fi & BLE RF intake deltas, buzzer/mute-mask sync, and phone GPS — plus explicit user-triggered **Test Pip**, **Cycle All 7 Beeps**, **Blink LED**, and conditional **Sync Mute Mask** actions, and redacted **Copy Report** / raw board log.
+- **Known Devices**: Parallel to **This is mine** for things like a friend's AirTag — mutes alerts and excludes the device from Following-you without labeling it yours. Added side-by-side **Mine / Known** controls in `FollowPanel`, **Known** action in device detail and the Following banner, `Known`/`Mine` tags in lists, and a **Known devices** section inside **Muted, Known & My Devices**.
+- **Unified Signals Log**: Renamed **All Logged** → **All Signals** (stat cell **Logged** → **Signals**), merging `Wardrive.devices`, `Model.alerts`, and `Model.targets` by MAC so every alert appears even without a matching `WD` packet. Added an **Alerts** filter chip and colored alert/known/mine tags.
+- **Dead Bloat Removed**: Deleted 32 unreachable upstream Recon/fleet Dart files, `header_ink.dart`, 7 large unused `assets/art/` PNGs (1.7 MB → 368 KB), dead header widgets from `main.dart`, and removed unused `emoji_picker_flutter` / `image_picker` dependencies.
+
+### Tooling & CI/CD
+- Added standalone USB serial CLI [`tools/ouispy_doctor.py`](tools/ouispy_doctor.py) with ESP32-S3 VID `0x303A` auto-detection, `pyserial` / POSIX `termios` fallback, `--replay`, `--json`, `--out`, `--strict`, explicit `--beep` / `--all-beeps`, and password/PIN redaction, plus [`tools/test_ouispy_doctor.py`](tools/test_ouispy_doctor.py) wired into CI.
+
 ## v0.1.1 (2026-12-31)
 
 ### Firmware (`ouispyblue-lite.bin`)

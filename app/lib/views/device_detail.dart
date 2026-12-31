@@ -29,7 +29,7 @@ import 'car_lines.dart' show lineLayer;
 import 'common.dart';
 import 'drone_kit_view.dart';
 import 'export_sheet.dart';
-import 'follow_view.dart' show FollowPanel;
+import 'follow_view.dart' show FollowPanel, setKnownDevice;
 import 'foxhunt_view.dart' show startDeviceHunt;
 import 'hunt_stop.dart';
 import 'map_layers.dart' show MapPrefs, noFixWhy;
@@ -189,7 +189,7 @@ class _DeviceDetailState extends State<DeviceDetail> {
 
       body: ListenableBuilder(
         // the capture and the probe requests too: a device only they heard has what they said
-        listenable: Listenable.merge([m, Capture.I, Probes.I]),
+        listenable: Listenable.merge([m, Capture.I, Probes.I, App.I.s]),
         builder: (context, _) {
           final car = CarSplit.of(context);
           final t = m.targets[widget.mac];
@@ -204,7 +204,10 @@ class _DeviceDetailState extends State<DeviceDetail> {
           final bleRandom = cap != null && cap.ble && cap.random;
           final vendor = bleRandom ? '' : _first([_row('MAC vendor'), _rowOf(air, 'MAC vendor')]);
           final randomMac = vendor == 'random address' || bleRandom || (probe?.random ?? false) || (cap != null && cap.wifi && Lookup.randomMac(widget.mac));
-          final muted = m.muted.contains(widget.mac);
+          final macKey = widget.mac.toUpperCase();
+          final muted = m.muted.contains(macKey);
+          final known = App.I.s.knownDevices.contains(macKey);
+          final mine = App.I.s.followMine.contains(macKey);
           final group = (d?['group'] as Map?)?['name'] ?? m.groupOf[widget.mac];
           final dom = _first([t?.dom ?? '', last?.dom ?? '', cap?.dom ?? '', if (probe != null) 'wifi']);
           final type = t?.type ?? last?.type ?? '';
@@ -264,6 +267,8 @@ class _DeviceDetailState extends State<DeviceDetail> {
                   if (type.isNotEmpty && !drone) Tag(type),
                   if (randomMac) const Tag('Random MAC', color: C.amber),
                   if (group != null && '$group'.isNotEmpty) Tag('$group', color: C.orange),
+                  if (mine) const Tag('Mine', color: C.green),
+                  if (known) const Tag('Known', color: C.teal),
                   if (muted) const Tag('Muted', color: C.red),
                 ],
               ),
@@ -352,12 +357,18 @@ class _DeviceDetailState extends State<DeviceDetail> {
                   },
                 ),
                 (
+                  known ? 'Known' : 'Mark known',
+                  known ? PhF.checkCircle : Ph.shieldCheck,
+                  known ? C.teal : C.text,
+                  () => setKnownDevice(widget.mac, !known),
+                ),
+                (
                   muted ? 'Muted' : 'Alerts',
                   muted ? Ph.bellSlash : Ph.bell,
                   muted ? C.red : C.text,
                   () {
                     m.toggleMute(widget.mac);
-                    App.I.s.muted = m.muted;
+                    App.I.s.muted = Set<String>.from(m.muted);
                     App.I.s.save();
                   },
                 ),

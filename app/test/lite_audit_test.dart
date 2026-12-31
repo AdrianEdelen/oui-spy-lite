@@ -18,9 +18,12 @@ import 'package:ouispy_mesh/data/settings.dart';
 import 'package:ouispy_mesh/data/sounds.dart';
 import 'package:ouispy_mesh/data/tones.dart';
 import 'package:ouispy_mesh/data/usb_link.dart';
+import 'package:ouispy_mesh/data/wardrive.dart';
 import 'package:ouispy_mesh/main.dart';
 import 'package:ouispy_mesh/theme.dart';
+import 'package:ouispy_mesh/views/follow_view.dart' show setFollowMine, setKnownDevice;
 import 'package:ouispy_mesh/views/lite_firmware_view.dart';
+import 'package:ouispy_mesh/views/track_view.dart' show mergedSignals;
 import 'package:shared_preferences/shared_preferences.dart';
 
 Det _det({
@@ -389,6 +392,87 @@ void main() {
     expect(find.text('Board Firmware'), findsOneWidget);
     expect(find.text('No board connected'), findsOneWidget);
     expect(find.text('Connect your OUI-SPY via Bluetooth or USB in Settings first.'), findsOneWidget);
+  });
+
+  test('12. Quick Silence persists across Settings reload and syncs muteAll', () async {
+    SharedPreferences.setMockInitialValues({});
+    FlutterSecureStorage.setMockInitialValues({});
+    final m = Model();
+    final s = Settings();
+    await s.load();
+    Board.I.reset();
+    Board.I.detach();
+    App.I = App.forTest(m, s, Dashboard(m, s));
+
+    expect(s.quickSilence, isFalse);
+    expect(m.muteAll, isFalse);
+
+    await setQuickSilence(true);
+    expect(s.quickSilence, isTrue);
+    expect(m.muteAll, isTrue);
+
+    final reloaded = Settings();
+    await reloaded.load();
+    expect(reloaded.quickSilence, isTrue);
+
+    await setQuickSilence(false);
+    expect(s.quickSilence, isFalse);
+    expect(m.muteAll, isFalse);
+    expect(s.preSilenceBoardBuzzer, isNull);
+  });
+
+  test('13. setKnownDevice mutes alerts and is mutually exclusive with setFollowMine', () async {
+    SharedPreferences.setMockInitialValues({});
+    FlutterSecureStorage.setMockInitialValues({});
+    final m = Model();
+    final s = Settings();
+    await s.load();
+    App.I = App.forTest(m, s, Dashboard(m, s));
+
+    const mac = 'aa:bb:cc:11:22:33';
+    final upper = mac.toUpperCase();
+
+    setFollowMine(mac, true);
+    expect(s.followMine, contains(upper));
+    expect(s.knownDevices, isNot(contains(upper)));
+
+    setKnownDevice(mac, true);
+    expect(s.knownDevices, contains(upper));
+    expect(s.followMine, isNot(contains(upper)));
+    expect(m.muted, contains(upper));
+    expect(s.muted, contains(upper));
+
+    setFollowMine(mac, true);
+    expect(s.followMine, contains(upper));
+    expect(s.knownDevices, isNot(contains(upper)));
+
+    setKnownDevice(mac, true);
+    setKnownDevice(mac, false);
+    expect(s.knownDevices, isNot(contains(upper)));
+    expect(m.muted, isNot(contains(upper)));
+  });
+
+  test('14. mergedSignals includes DET-only alerts without a matching WD packet', () {
+    final m = Model();
+    final wd = Wardrive.I;
+    wd.devices.clear();
+    m.ingestDet({
+      'id': 99,
+      'ts': 1700000500.0,
+      'node': 'OUI1',
+      'mac': 'FE:DC:BA:98:76:54',
+      'type': 'OUI',
+      'match': 'FEDCBA',
+      'descr': 'Flock Safety ALPR camera',
+      'rssi': -48,
+      'is_new': true,
+    });
+
+    final entries = mergedSignals(m, wd);
+    final hit = entries.where((e) => e.mac.toUpperCase() == 'FE:DC:BA:98:76:54').firstOrNull;
+    expect(hit, isNotNull);
+    expect(hit!.hasAlert, isTrue);
+    expect(hit.alertLabel, 'Flock / ALPR camera');
   });
 }
 

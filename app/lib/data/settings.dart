@@ -89,12 +89,17 @@ class Settings extends ChangeNotifier {
   /// Drones tab's top line says whether each is on.
   Set<String> dsOurs = {};
 
+  /// Quick Silence: mutes all phone notifications/sounds and silences the board's hardware buzzer.
+  bool quickSilence = false;
+  bool? preSilenceBoardBuzzer;
+
   /// Following us, or staying around (follow.dart, Settings > Following): how sure the app must
   /// be (0 Low, 1 Medium, 2 High); which fixed nodes can say a device stays around (0 none, 1
-  /// every node, 2 the ones picked, [followPicked]); and the user's own gear, by address ("This is
-  /// mine" on its page), never judged.
+  /// every node, 2 the ones picked, [followPicked]); the user's own gear, by address ("This is
+  /// mine" on its page), never judged; and known devices (e.g., a friend's AirTag), silenced and
+  /// excluded from Following without marking them yours.
   int followLevel = 1, followNodes = 1;
-  Set<String> followPicked = {}, followMine = {};
+  Set<String> followPicked = {}, followMine = {}, knownDevices = {};
 
   /// Staying around, with a time of its own (s; -1 never): by kind, as the board names its catch
   /// ("Axon body cam"), and by device address; [followTellAny] any other detection (0 none: How
@@ -195,6 +200,9 @@ class Settings extends ChangeNotifier {
     followNodes = (_p.getInt('followNodes') ?? 1).clamp(0, 2);
     followPicked = (_p.getStringList('followPicked') ?? const []).toSet();
     followMine = (_p.getStringList('followMine') ?? const []).toSet();
+    knownDevices = (_p.getStringList('knownDevices') ?? const []).toSet();
+    quickSilence = _p.getBool('quickSilence') ?? false;
+    preSilenceBoardBuzzer = _p.getBool('preSilenceBoardBuzzer');
     followTell = _times(_p.getString('followTell')) ?? {...followTellFirst};
     followTellDev = _times(_p.getString('followTellDev')) ?? {};
     followTellAny = _p.getInt('followTellAny') ?? 0;
@@ -272,6 +280,13 @@ class Settings extends ChangeNotifier {
     await _p.setInt('followNodes', followNodes);
     await _p.setStringList('followPicked', followPicked.toList());
     await _p.setStringList('followMine', followMine.toList());
+    await _p.setStringList('knownDevices', knownDevices.toList());
+    await _p.setBool('quickSilence', quickSilence);
+    if (preSilenceBoardBuzzer == null) {
+      await _p.remove('preSilenceBoardBuzzer');
+    } else {
+      await _p.setBool('preSilenceBoardBuzzer', preSilenceBoardBuzzer!);
+    }
     await _p.setString('followTell', jsonEncode(followTell));
     await _p.setString('followTellDev', jsonEncode(followTellDev));
     await _p.setInt('followTellAny', followTellAny);

@@ -217,7 +217,7 @@ void wireFollow(Model m, Settings s) {
   String times(Map<String, int> t) => ([for (final e in t.entries) '${e.key.toLowerCase()}=${e.value}']..sort()).join(',');
   String? key;
   void sync() {
-    final mine = {...s.followMine, ...s.dsOurs};
+    final mine = {...s.followMine, ...s.knownDevices, ...s.dsOurs};
     final k = [
       s.followLevel,
       s.followNodes,
@@ -230,7 +230,7 @@ void wireFollow(Model m, Settings s) {
     if (k == key) return;
     key = k;
     f.configure(rules: FollowRules.of(s.followLevel), nodes: FollowNodes.of(s.followNodes), picked: s.followPicked, mine: mine);
-    // the user's own gear: never near us as a stranger
+    // the user's own or known gear: never near us as a stranger
     for (final mac in mine) {
       NearYou.I?.forget(mac);
     }
@@ -241,11 +241,38 @@ void wireFollow(Model m, Settings s) {
   unawaited(f.load());
 }
 
-/// Calls [mac] the user's own ("This is mine"), or not any more: kept, and its log goes.
+/// Calls [mac] the user's own ("This is mine"), or not any more: kept, and removes it from Known.
 void setFollowMine(String mac, bool mine) {
   final s = App.I.s;
   final k = mac.toUpperCase();
-  if (mine ? !s.followMine.add(k) : !s.followMine.remove(k)) return;
+  var changed = mine ? s.followMine.add(k) : s.followMine.remove(k);
+  if (mine && s.knownDevices.remove(k)) changed = true;
+  if (!changed) return;
+  unawaited(s.save());
+}
+
+/// Marks [mac] as a known device (e.g., a friend's AirTag): alerts silenced and excluded from
+/// Following-you without labeling it yours.
+void setKnownDevice(String mac, bool known) {
+  final s = App.I.s;
+  final m = App.I.m;
+  final k = mac.toUpperCase();
+  var changed = known ? s.knownDevices.add(k) : s.knownDevices.remove(k);
+  if (known && s.followMine.remove(k)) changed = true;
+  if (known) {
+    if (m.muted.add(k)) {
+      s.muted = Set<String>.from(m.muted);
+      m.changed();
+      changed = true;
+    }
+  } else {
+    if (m.muted.remove(k)) {
+      s.muted = Set<String>.from(m.muted);
+      m.changed();
+      changed = true;
+    }
+  }
+  if (!changed) return;
   unawaited(s.save());
 }
 
@@ -292,22 +319,27 @@ class FollowPanel extends StatelessWidget {
       final m = App.I.m;
       final k = mac.toUpperCase();
       final mine = App.I.s.followMine.contains(k) || App.I.s.dsOurs.contains(k);
-      final v = mine ? null : FollowLog.I.verdictOf(k);
-      if (!mine && v == null) return const SizedBox.shrink();
-      final c = v == null ? C.green : followColor(v.kind);
+      final known = !mine && App.I.s.knownDevices.contains(k);
+      final v = (mine || known) ? null : FollowLog.I.verdictOf(k);
+      if (!mine && !known && v == null) return const SizedBox.shrink();
+      final c = mine ? C.green : (known ? C.teal : followColor(v!.kind));
+      final head = mine ? 'Mine' : (known ? 'Known' : followHead(v!.kind));
+      final body = mine
+          ? 'Yours: never logged, never judged as following you or staying around.'
+          : (known ? 'Known device: alerts silenced and excluded from Following you without marking it yours.' : followWhy(v!, m.nodeName));
       final e = v != null && v.kind == FollowKind.following ? v.episodes.last : null;
       final way = v != null && e == null && v.kind == FollowKind.staying ? _moved(v.visit) : null;
       return Group(
         key: const ValueKey('followPanel'),
         title: 'Around you',
-        trailing: Text((v == null ? 'Mine' : followHead(v.kind)).toUpperCase(), style: T.silk.copyWith(color: c)),
+        trailing: Text(head.toUpperCase(), style: T.silk.copyWith(color: c)),
         children: [
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
             child: SizedBox(
               width: double.infinity,
               child: Text(
-                v == null ? 'Yours: never logged, never judged as following you or staying around.' : followWhy(v, m.nodeName),
+                body,
                 style: T.meta.copyWith(fontSize: 13, color: C.soft),
               ),
             ),
@@ -337,13 +369,28 @@ class FollowPanel extends StatelessWidget {
           else
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
-              child: Btn(
-                mine ? 'Mine' : 'This is mine',
-                key: const ValueKey('followMine'),
-                icon: mine ? PhF.checkCircle : Ph.checkCircle,
-                color: mine ? C.green : C.accent,
-                expand: true,
-                onTap: () => setFollowMine(k, !mine),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Btn(
+                      mine ? 'Mine' : 'This is mine',
+                      key: const ValueKey('followMine'),
+                      icon: mine ? PhF.checkCircle : Ph.checkCircle,
+                      color: mine ? C.green : C.accent,
+                      onTap: () => setFollowMine(k, !mine),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Btn(
+                      known ? 'Known' : 'Mark known',
+                      key: const ValueKey('knownDevice'),
+                      icon: known ? PhF.checkCircle : Ph.shieldCheck,
+                      color: known ? C.teal : C.soft,
+                      onTap: () => setKnownDevice(k, !known),
+                    ),
+                  ),
+                ],
               ),
             ),
         ],

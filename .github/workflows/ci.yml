@@ -45,6 +45,9 @@ jobs:
       - name: Validate firmware image
         run: python3 tools/sync_firmware.py --tag ci-check
 
+      - name: Run OUI-SPY Doctor CLI tests
+        run: python3 tools/test_ouispy_doctor.py
+
   app:
     name: App (analyze + tests)
     runs-on: ubuntu-latest
