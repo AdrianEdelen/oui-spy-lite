@@ -1,0 +1,13 @@
+{
+  "name": "doom",
+  "version": "0.1.0",
+  "description": "DOOM for the Recon: PureDOOM (GPL, see README.md and LICENSE) and the Recon's port of it. Built only with -DRB_DOOM (unified/platformio.ini, env recon_doom)",
+  "build": {
+    "srcDir": ".",
+    "srcFilter": ["+<*.c>"],
+    "includeDir": ".",
+    "flags": ["-O2", "-fsigned-char", "-fno-common", "-fdata-sections", "-ffunction-sections"],
+    "unflags": ["-Os", "-mfix-esp32-psram-cache-issue"],
+    "libArchive": false
+  }
+}

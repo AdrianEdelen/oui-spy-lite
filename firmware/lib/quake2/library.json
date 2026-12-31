@@ -1,0 +1,14 @@
+{
+  "name": "quake2",
+  "version": "0.1.0",
+  "description": "Quake 2's free demo for the Recon (GPL, see README.md and LICENSE), hosted as DOOM is. Built only with -DRB_QUAKE (unified/platformio.ini, env recon_games)",
+  "build": {
+    "srcDir": ".",
+    "srcFilter": ["+<*.c>", "+<q2/*/*.c>", "-<q2/server/sv_null.c>"],
+    "includeDir": ".",
+    "flags": ["-O2", "-fsigned-char", "-fno-strict-aliasing", "-fsingle-precision-constant", "-fno-common", "-fdata-sections", "-ffunction-sections", "-w"],
+    "unflags": ["-Os", "-mfix-esp32-psram-cache-issue"],
+    "extraScript": "build_flags.py",
+    "libArchive": false
+  }
+}

@@ -1,0 +1,17 @@
+<!-- The same for Android 12 and later (backup_rules.xml): the cloud backup keeps the settings
+     only, never the location history or the logins; a transfer to a new phone keeps everything
+     but the logins (the MCP providers' keys, the WiGLE and dashboard tokens, the Home Assistant
+     broker's login), which stay on this phone, and the maps saved for offline use (files/maps/:
+     gigabytes, and saved again where they are wanted). -->
+<data-extraction-rules>
+    <cloud-backup>
+        <include domain="sharedpref" path="." />
+        <exclude domain="sharedpref" path="FlutterSecureStorage.xml" />
+        <exclude domain="sharedpref" path="FlutterSecureKeyStorage.xml" />
+    </cloud-backup>
+    <device-transfer>
+        <exclude domain="file" path="maps/" />
+        <exclude domain="sharedpref" path="FlutterSecureStorage.xml" />
+        <exclude domain="sharedpref" path="FlutterSecureKeyStorage.xml" />
+    </device-transfer>
+</data-extraction-rules>

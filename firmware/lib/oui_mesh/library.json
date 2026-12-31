@@ -1,0 +1,9 @@
+{
+  "name": "oui_mesh",
+  "version": "0.1.0",
+  "description": "OUI-SPY Mesh node for Recon Blue: ouispy-detector's mesh, mesh OTA and Remote ID, plus the Recon node layer",
+  "build": {
+    "libArchive": false,
+    "extraScript": "headless.py"
+  }
+}

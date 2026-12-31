@@ -1,0 +1,11 @@
+{
+  "name": "opus_enc",
+  "version": "1.6.1",
+  "description": "Opus's encoder for a voice (16 kHz, one channel): Xiph's own source, unchanged, and a few plain functions over it; with lib/opus_dec, which holds the files both need",
+  "license": "BSD-3-Clause",
+  "dependencies": { "opus_dec": "*" },
+  "build": {
+    "extraScript": "build.py",
+    "srcFilter": ["+<opus_enc.c>", "+<opus_enc_pitch.c>", "+<opus/>"]
+  }
+}

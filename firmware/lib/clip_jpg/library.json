@@ -1,0 +1,11 @@
+{
+  "name": "clip_jpg",
+  "version": "0.1.0",
+  "description": "The boot clip's frames, decoded (recon_shell/src/boot_art.cpp)",
+  "build": {
+    "srcDir": ".",
+    "includeDir": ".",
+    "flags": ["-O2"],
+    "unflags": ["-Os", "-mfix-esp32-psram-cache-issue"]
+  }
+}

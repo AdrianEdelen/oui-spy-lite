@@ -1,0 +1,33 @@
+# Flutter / Dart
+.dart_tool/
+.packages
+.pub-cache/
+.pub/
+build/
+**/build/
+.flutter-plugins
+.flutter-plugins-dependencies
+
+# Android / Gradle
+**/.gradle/
+**/local.properties
+*.apk
+*.aab
+*.ap_
+*.dex
+*.class
+
+# PlatformIO / Firmware
+.pio/
+**/.pio/
+firmware/lib/oui_mesh/src/rb_build_stamp.h
+firmware/test/rb_buzz_host_test
+
+# Python / IDE / OS
+__pycache__/
+*.pyc
+.idea/
+*.iml
+.vscode/
+.DS_Store
+Thumbs.db

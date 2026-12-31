@@ -1,0 +1,135 @@
+# What each console command needs granted over MCP: one command, a tab, the grant keys (comma
+# separated, in the grants' order; "-" for none: device health). The firmware (mcp_grants.c,
+# test/host/mcp_grants_test.cpp) and the phone app (reconCommandNeeds, app/test/mcp_needs_test.dart)
+# are both checked against this file, so they cannot drift apart.
+status	-
+STATUS	-
+mode	-
+bat	-
+c5	-
+version	-
+help	-
+mcp	-
+ble	-
+ble on	control
+ble forget	danger
+ble forget all	danger
+ble 0	danger
+theme	-
+theme 3	control
+tempunit	-
+tempunit c	control
+carmode	-
+carmode on	control
+gps	-
+gps on	control
+log	-
+log on	control
+wipe	danger
+rwipe 4943A8	danger
+capdel x.pcap	danger
+capdel *	danger
+CAPDEL *	danger
+logdel log/0001	danger
+meshkey abc	danger
+blepin	danger
+blepin 246810	danger
+blepin -	danger
+skey	mesh
+skey stats	mesh
+skey stop	mesh,control
+skey decline	mesh,control
+skey give	danger
+skey take	danger
+skey go	danger
+skey accept	danger
+sdfmt	-
+sdfmt yes	danger
+SDFMT  Yes	danger
+provisiondone	danger
+fwbegin 123	danger
+fwc5 x	danger
+siggen	-
+siggen stop	control
+siggen start 2437	control,danger
+siggen width 20	control
+net	wardrive
+net list	wardrive
+net log	wardrive
+NET LIST	wardrive
+net on	wardrive,control,danger
+net  on	wardrive,control,danger
+net one AA:BB:CC:DD:EE:FF	wardrive,control,danger
+net off	wardrive,control
+net rssi 70	wardrive,control
+net retry 30	wardrive,control
+net again AA:BB:CC:DD:EE:FF	wardrive,control
+net forget	wardrive,control
+net look 30	wardrive,control
+rstatus	mesh
+rreboot 4943A8	mesh
+meshpush x	mesh
+nodealias 4943A8 bench	mesh
+mesh	mesh
+mesh on	mesh,control
+meshcount	mesh
+meshcount clear	mesh,control
+wd	wardrive
+wd status	wardrive
+wd  status	wardrive
+wd on	wardrive,control
+wd ch 1,6,11	wardrive,control
+rid	drones
+rid clear	drones,control
+faaput x	drones,control
+det	devices
+det devices	devices
+det filters	devices
+det near	devices
+det on	devices,control
+det log	devices,control
+fox	devices
+fox AA:BB:CC:DD:EE:FF	devices,control
+filters	devices
+filters ouis	devices
+filters add x	devices,control
+flock	devices
+alias list	devices,control
+capfiles	files
+logfiles	files
+capget x.pcap	files
+logget log/0001/wardrive.jsonl	files
+pcap	files
+pcap start	files,control
+sniff	files
+sniff on	files,control
+capstop	files,control
+uiopen home	control
+uitap 10 20	control
+map	control
+maphome	control
+grove	sensors
+grove send hello there	sensors,mesh,control
+grove cam	sensors
+grove thermal	sensors
+grove cam Face Detector	sensors,control
+grove tare	sensors,control
+grove mode	sensors
+grove mode laser-rx	sensors,control
+grove mode midi	sensors,control
+grove set laser blink 500	sensors,control
+grove set synth note 60	sensors,control
+tracker	sensors
+TRACKER	sensors
+tracker reset	sensors,control
+rarray	sensors
+rarray list	sensors
+RARRAY LIST	sensors
+rarray set 0 6BF500:0,770904:120 Porch	sensors,control
+rarray del 0	sensors,control
+rarray clear	sensors,control
+reboot	control
+audio on	control
+wifi	control
+some unknown verb	control
+	control

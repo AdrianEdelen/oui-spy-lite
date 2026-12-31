@@ -1,0 +1,10 @@
+{
+  "name": "blue_modes",
+  "version": "0.1.0",
+  "description": "OUI-SPY Unified Blue modes for the OUI-SPY Recon display (XIAO ESP32-S3 Plus)",
+  "build": {
+    "srcFilter": ["+<*>", "-<raw/>"],
+    "flags": ["-Isrc/raw"],
+    "libArchive": false
+  }
+}

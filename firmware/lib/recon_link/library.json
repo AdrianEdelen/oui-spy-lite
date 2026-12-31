@@ -1,0 +1,6 @@
+{
+  "name": "recon_link",
+  "version": "0.1.0",
+  "description": "OUI-SPY Recon console links: USB serial plus a Bluetooth LE console (Nordic UART service) for the phone app",
+  "build": { "libArchive": false }
+}

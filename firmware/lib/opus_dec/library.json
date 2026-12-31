@@ -1,0 +1,10 @@
+{
+  "name": "opus_dec",
+  "version": "1.6.1",
+  "description": "Opus's decoder for a voice (16 kHz, one channel), in whole numbers: Xiph's own source, unchanged, and a few plain functions over it",
+  "license": "BSD-3-Clause",
+  "build": {
+    "extraScript": "build.py",
+    "srcFilter": ["+<opus_dec.c>", "+<opus/>"]
+  }
+}

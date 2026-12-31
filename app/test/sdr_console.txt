@@ -1,0 +1,37 @@
+# What the Recon's firmware printed for the phone's SDR view, from its own code (sdr_link.cpp) run on a
+# computer against a simulated ESP-SDR: the state, the band list, spectra of the Wi-Fi 2.4 band view
+# and of FPV R1 (an analog video transmitter on 5658 MHz). Lines starting with # are notes.
+SDR {"st":"run","on":1,"by":3,"band":"wifi24","bname":"WI-FI 2.4","ch":"ALL","chi":0,"nch":14,"f":2442,"rc":0,"rate":80000000,"bins":1024,"gain":-1,"gmax":84,"det":"max","hold":1,"bw":0,"lock":1,"slot":0,"card":2,"fps":200,"bad":0,"usb":0,"stream":4,"inst":-1,"err":""}
+SDRBAND {"i":0,"id":"wifi24","name":"WI-FI 2.4","f":2442,"rc":0,"ch":[["1",2412],["2",2417],["3",2422],["4",2427],["5",2432],["6",2437],["7",2442],["8",2447],["9",2452],["10",2457],["11",2462],["12",2467],["13",2472],["14",2484]]}
+SDRBAND {"i":1,"id":"unii1","name":"UNII-1","f":5210,"rc":0,"ch":[["36",5180],["40",5200],["44",5220],["48",5240]]}
+SDRBAND {"i":2,"id":"unii2a","name":"UNII-2A","f":5290,"rc":0,"ch":[["52",5260],["56",5280],["60",5300],["64",5320]]}
+SDRBAND {"i":3,"id":"unii2c","name":"UNII-2C","f":5610,"rc":0,"ch":[["100",5500],["104",5520],["108",5540],["112",5560],["116",5580],["120",5600],["124",5620],["128",5640],["132",5660],["136",5680],["140",5700],["144",5720]]}
+SDRBAND {"i":4,"id":"unii3","name":"UNII-3","f":5785,"rc":0,"ch":[["149",5745],["153",5765],["157",5785],["161",5805],["165",5825]]}
+SDRBAND {"i":5,"id":"fpvr","name":"FPV R","f":5788,"rc":0,"ch":[["R1",5658],["R2",5695],["R3",5732],["R4",5769],["R5",5806],["R6",5843],["R7",5880],["R8",5917]]}
+SDRBAND {"i":6,"id":"fpva","name":"FPV A","f":5795,"rc":0,"ch":[["A1",5865],["A2",5845],["A3",5825],["A4",5805],["A5",5785],["A6",5765],["A7",5745],["A8",5725]]}
+SDRBAND {"i":7,"id":"fpvb","name":"FPV B","f":5800,"rc":0,"ch":[["B1",5733],["B2",5752],["B3",5771],["B4",5790],["B5",5809],["B6",5828],["B7",5847],["B8",5866]]}
+SDRBAND {"i":8,"id":"fpve","name":"FPV E","f":5795,"rc":0,"ch":[["E1",5705],["E2",5685],["E3",5665],["E4",5645],["E5",5885],["E6",5905],["E7",5925],["E8",5945]]}
+SDRBAND {"i":9,"id":"fpvf","name":"FPV F","f":5810,"rc":0,"ch":[["F1",5740],["F2",5760],["F3",5780],["F4",5800],["F5",5820],["F6",5840],["F7",5860],["F8",5880]]}
+SDRBAND {"i":10,"id":"fpvl","name":"FPV L","f":5492,"rc":0,"ch":[["L1",5362],["L2",5399],["L3",5436],["L4",5473],["L5",5510],["L6",5547],["L7",5584],["L8",5621]]}
+SDRBAND {"i":11,"id":"elrs24","name":"ELRS 2.4","f":2440,"rc":0,"ch":[["LO",2420],["HI",2460]]}
+SDRBAND {"i":12,"id":"dji24","name":"DJI 2.4","f":2442,"rc":0,"ch":[["LO",2422],["HI",2462]]}
+SDRBAND {"i":13,"id":"dji58","name":"DJI 5.8","f":5785,"rc":0,"ch":[["LO",5745],["MID",5785],["HI",5825]]}
+SDRBAND {"i":14,"id":"manual","name":"MANUAL","f":2442,"rc":2,"ch":[]}
+OK sdr bands 15
+SDRS {"seq":1,"f":2442,"sr":80000000,"n":128,"det":1,"fl":79,"d":"Wk5eYV9lZWlsYnF1cnh4fIB0hIeFi4yPk4eVlZOVkpWVh5WVk5WSlZWQlZWTlZKVlZCVlZOVkpWVkJWVk5WSlZWQlZWTlZKVlYeVlZKVkpWVh5WVkpWSlZWHlZWSlZKVlYeVlZKVkZOQgYyIhYR+gX1ueXVycWtualtmYl9OLx0="}
+SDRS {"seq":2,"f":2442,"sr":80000000,"n":128,"det":1,"fl":79,"d":"WUVWSlhlVmhkX3B0Y3d5fH1rhId3iouPkIeVkH6VjHaPh5WVg5WMlZWQlJSSlJCVk5CTkJCUkJSVkJSVkpSQkJOQlZWTlJCVlHSFlZGVi2CTfpWVcoqSlZV9lZNylIyUlIiUkISUeZKIdYqHfoB4entscklycWVXY1tkYldOLx0="}
+SDRS {"seq":3,"f":2442,"sr":80000000,"n":128,"det":1,"fl":79,"d":"WEVbYF9hVWlsYXB0cXhxe390goWFi4yLjYeVj4uRi5STc5WUjJGSlZWQk5CSlZKTkJCUlZCUkpCUkJWUkJCQlZCQlJSTlZCVk4eTlYyUkpWVh5OVkpSRlJWHk5CSlJJylYeTlZKUi4aJa4yEf4Rvf0trd2BrcVJsaVpmYlBOLx0="}
+SDRS {"seq":4,"f":2442,"sr":80000000,"n":128,"det":1,"fl":79,"d":"WUVHYVFiZWhsWG90cXhke39rg4aFi4SPkoaVkJKVg5WTfZWVjJSDiZOQk5SQkJCUlJCQlJGVkJCVkJCVkZGQk5CQkJSQkJCVlYeUkISReJSVfpOJkpWSkI+HlZCLkZKVcoeTiXKVipSJd4yHZIRventrcXRxcV1tUVplYVBOLx0="}
+SDRS {"seq":5,"f":2442,"sr":80000000,"n":128,"det":1,"fl":79,"d":"Wk5cYV5kZWhsWHFzX3dyfHprhIZ+i3eOkYaVfn6RkpCTapOIkpGDj5WQkJCQkZGQlJCSlJCVkJWVkJWQkZSQkJSQkJWTkZCFlH6TlWSKkn+Th5WVjJSRlZOIlZSMkYx/lIeUlIyVipOQa4uIfoNfgHtreXVjcVxsaVtAYV5OLx0="}
+SDRS {"seq":6,"f":2442,"sr":80000000,"n":128,"det":1,"fl":79,"d":"WUVHX15lX2hrYXBdX3dke390goiFdXeDkYWTlH6Si5SUhnyVkpGDeo+QlZWSlJKVk5CVkJGRkJSUkJSQkpGQlZWQk5WSlZGUhXSOlJKRepWTdJSUjIqDf46Gk5SSlYyQk32TlHKVkJSOdouIdoRlgHpreHRxcWRtZ1FfYV5OLx0="}
+SDRS {"seq":7,"f":2442,"sr":80000000,"n":128,"det":1,"fl":79,"d":"VkxcVExZZV1sYXBna3h4Zm50gXqEi3yDkYWVlJOUkpSUh5WAkpSSlI6QlZCQlZKVlJCVlZOVkJSQkJSVkJWRlZOQkJWQlZKUlYeVgJKRg5SUdJSVepR5lZV9k5WMkYOAlYeVcoyRkXCQgYuEhGJmgXpkd3NybWRsYlFjVlhOLx0="}
+SDRS {"seq":8,"f":2442,"sr":80000000,"n":128,"det":1,"fl":79,"d":"WE5VW19kZWhrWG9zX3dxe3x0bXF/i3ePk36NlYyRkZCUh4WVkpGLlJWQlZWQkJCQkJCQkJCVkJSUkJSVkpCQkJSQk5SSlJCVlWKOf3aUi5SVh42VcpVylXKGk3KMlHKVlIeUlXKVi5OQgYSIhYN+gHxtc3VrbWttaUVjQ1BOLx0="}
+SDR {"st":"run","on":1,"by":3,"band":"fpvr","bname":"FPV R","ch":"R1","chi":1,"nch":8,"f":5658,"rc":1,"rate":40000000,"bins":512,"gain":-1,"gmax":84,"det":"mean","hold":1,"bw":0,"lock":1,"slot":0,"card":2,"fps":200,"bad":0,"usb":0,"stream":4,"inst":-1,"err":""}
+SDRS {"seq":13,"f":5658,"sr":40000000,"n":128,"det":0,"fl":78,"d":"SUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlKSkpLTE1OZnBXVFZZW15hZGhrb3J1eXt9gIGCpKmCgYB+fHl2c3BsaWZiX1xZV1RTfntOTUxLS0pKSklJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlISUlJSUlJSUk="}
+SDRS {"seq":14,"f":5658,"sr":40000000,"n":128,"det":0,"fl":73,"d":"SUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlKSkpLTE1OZnBXVFZZW15hZGhrb3J2eXt+gIGCpKiCgYB+fHl2c3BsaWViX1xZV1VTfntOTUxLS0pKSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUk="}
+SDRS {"seq":15,"f":5658,"sr":40000000,"n":128,"det":0,"fl":73,"d":"SUhJSUlJSUlJSUhJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlKSktLTE1OZnBXVFZZW15hZGhrb3J1eXt9gIGCpKmCgYB+fHl2c3BsaWViX1xZV1VTfntOTUxLS0pKSklJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUhJSUk="}
+SDRS {"seq":16,"f":5658,"sr":40000000,"n":128,"det":0,"fl":72,"d":"SUlJSUhJSUhJSUlJSUlJSUlJSUlJSElJSUlJSUlJSUlJSUlKSkpLTE1OZnBXVFZZW15hZWhrb3J2eXt9gIGCpKmCgYB+fHl2c3BsaWViX1xZV1VSfntOTUxLS0pKSklJSUlJSUlJSElJSUlJSUlJSUlISUlJSUlJSUlJSUlJSUk="}
+SDRS {"seq":17,"f":5658,"sr":40000000,"n":128,"det":0,"fl":72,"d":"SUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUhJSUlJSUlJSUlKSktLTE1OZnBXVFZZW15hZGhrb3J2eHt9f4GCpKiCgYB+fHl2c3BsaWViX1xZV1RTfntOTUxLS0pKSklJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSEk="}
+SDRS {"seq":18,"f":5658,"sr":40000000,"n":128,"det":0,"fl":73,"d":"SUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlISUlJSUlJSUlKSktLTE1OZnBXVFZZW15hZWhrb3J2eHt9gIGCpKmCgYB+fHl2c3BsaWViX1xZV1VSfntOTUxLS0pKSklJSUlJSUlJSUlJSUlJSUlISUlJSUlJSUlJSUlISUlJSUk="}
+SDRS {"seq":19,"f":5658,"sr":40000000,"n":128,"det":0,"fl":72,"d":"SUlJSUlJSUlJSUlJSUlISUlJSUlJSUlJSUlJSElJSUlJSUlKSkpLTE1OZnBXVFZZW15hZGhrb3J2eXt+gIGCpKmCgYB+fHl2c3BsaWViX1xZV1RSfntOTUxLS0pKSklJSUlJSUlJSUlJSUlJSUlJSUlISUlJSUlJSUlJSUlJSUk="}
+SDRS {"seq":20,"f":5658,"sr":40000000,"n":128,"det":0,"fl":72,"d":"SUlJSEhJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlKSkpLTE1OZXBXVFZZW15hZWhrb3J1eXt+f4GCpKmCgYB+fHl2c3BsaWViX1xZV1VTfntOTUxLS0pKSUlJSUlJSUlJSUlJSUlJSUlJSUhISElJSUlJSUlJSUlJSUk="}

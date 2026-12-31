@@ -1,0 +1,9 @@
+{
+  "name": "recon_shell",
+  "version": "0.1.0",
+  "description": "OUI-SPY Recon display shell (launcher, LCD, touch, buttons, buzzer, C5VRX link) with apps",
+  "build": {
+    "libArchive": false,
+    "extraScript": "headless.py"
+  }
+}

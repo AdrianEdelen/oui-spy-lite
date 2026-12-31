@@ -1,0 +1,17 @@
+<!-- Android's auto backup (Android 11 and earlier). To the cloud: the settings only. The
+     location history (the database, files/ouispy.db: every wardrive and detection, where it was
+     heard) and the exports (app_flutter/) go only to a new phone, by a transfer from this one,
+     never to a cloud backup (but not the maps saved for offline use, files/maps/: gigabytes, and
+     saved again where they are wanted). The logins (the MCP providers' keys, the WiGLE and dashboard tokens:
+     lib/data/secrets.dart; the Home Assistant broker's login: lib/data/home_assistant.dart) go
+     nowhere: they stay on this phone, and their wrapping key lives in its Keystore, which never
+     leaves it, so a copy could not be read anyway. -->
+<full-backup-content>
+    <include domain="sharedpref" path="." />
+    <exclude domain="sharedpref" path="FlutterSecureStorage.xml" />
+    <exclude domain="sharedpref" path="FlutterSecureKeyStorage.xml" />
+    <include domain="file" path="." requireFlags="deviceToDeviceTransfer" />
+    <exclude domain="file" path="maps/" />
+    <include domain="database" path="." requireFlags="deviceToDeviceTransfer" />
+    <include domain="root" path="app_flutter/" requireFlags="deviceToDeviceTransfer" />
+</full-backup-content>

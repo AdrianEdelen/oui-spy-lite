@@ -1,0 +1,80 @@
+// The release key (app/tool/release_env.sh) never enters this build's configuration: a debug build
+// and an IDE sync read no secret. On the build Mac, where the release keystore is, a release APK
+// is signed again once it is packaged (tool/sign_apk.sh, its password from the Keychain then): v3,
+// the release key, with the rotation proof from the debug key, so any release build from here
+// installs over a debug-signed app as well as a released one, and none ever needs an uninstall
+// (which wipes the app's data, the wardrive database with it). Elsewhere (CI, another computer)
+// release builds are signed with the debug key, as before.
+val releaseKeystore = File(System.getenv("OUISPY_RELEASE_DIR") ?: "${System.getProperty("user.home")}/.config/ouispy/release", "android-release.p12")
+
+plugins {
+    id("com.android.application")
+    id("kotlin-android")
+    // The Flutter Gradle Plugin must be applied after the Android and Kotlin Gradle plugins.
+    id("dev.flutter.flutter-gradle-plugin")
+}
+
+android {
+    namespace = "com.colonelpanic.ouispy.ouispy_mesh"
+    compileSdk = 36
+
+    compileOptions {
+        // flutter_local_notifications uses java.time
+        isCoreLibraryDesugaringEnabled = true
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+
+    defaultConfig {
+        applicationId = "com.ouispy.lite"
+        // Android 9 and newer
+        minSdk = 28
+        targetSdk = 35
+        versionCode = 1
+        versionName = "1.0.0-lite"
+    }
+
+    // Android Auto: the whole app on the car's own screen (AutoWhole.kt), or with OUISPY_CAR_LISTS=1 the map behind Google's
+    // own lists, the form a store's review could let through
+    val carLists = System.getenv("OUISPY_CAR_LISTS") == "1"
+    defaultConfig.manifestPlaceholders["carCategory"] = if (carLists) "POI" else "NAVIGATION"
+    defaultConfig.manifestPlaceholders["carWhole"] = "${!carLists}"
+
+    buildTypes {
+        release {
+            // signed again with the release key once packaged, on the build Mac (the file's first lines)
+            signingConfig = signingConfigs.getByName("debug")
+        }
+    }
+}
+
+kotlin {
+    compilerOptions {
+        jvmTarget = org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17
+    }
+}
+
+flutter {
+    source = "../.."
+}
+
+// a release APK signed as a release is, on the build Mac (the file's first lines)
+if (releaseKeystore.exists()) {
+    tasks.matching { it.name == "packageRelease" }.configureEach {
+        doLast {
+            val sign = file("../../tool/sign_apk.sh").absolutePath
+            layout.buildDirectory.dir("outputs/apk/release").get().asFile.listFiles { f -> f.name.endsWith(".apk") }?.forEach { apk ->
+                val p = ProcessBuilder("bash", sign, apk.absolutePath, apk.absolutePath).inheritIO().start()
+                if (p.waitFor() != 0) throw GradleException("tool/sign_apk.sh failed on ${apk.name}")
+            }
+        }
+    }
+}
+
+dependencies {
+    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")
+    // RxJava's global error handler (OuiSpyApp.kt): the Bluetooth plugin's RxJava 2, the same release line
+    implementation("io.reactivex.rxjava2:rxjava:2.2.21")
+    // Google's library for an app on a car's screen through Android Auto (AutoService.kt)
+    implementation("androidx.car.app:app:1.7.0")
+}

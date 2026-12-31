@@ -1,0 +1,13 @@
+{
+  "name": "wolf",
+  "version": "0.1.0",
+  "description": "Wolfenstein 3D for the Recon (GPL, see LICENSE), hosted as DOOM is. Built only with -DRB_WOLF (unified/platformio.ini, env recon_games)",
+  "build": {
+    "srcDir": ".",
+    "srcFilter": ["+<*.c>"],
+    "includeDir": ".",
+    "flags": ["-O2", "-fsigned-char", "-fno-common", "-fdata-sections", "-ffunction-sections"],
+    "unflags": ["-Os", "-mfix-esp32-psram-cache-issue"],
+    "libArchive": false
+  }
+}

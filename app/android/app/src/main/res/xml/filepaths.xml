@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- where the in-app updater (lib/data/updater.dart) keeps a downloaded APK, checked against the
+     signed release manifest, for Android's installer (ApkInstaller.kt) -->
+<paths xmlns:android="http://schemas.android.com/apk/res/android">
+    <files-path name="updates" path="updates/" />
+</paths>

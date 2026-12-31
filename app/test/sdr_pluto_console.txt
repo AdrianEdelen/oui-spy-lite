@@ -1,0 +1,126 @@
+# What the Recon's firmware printed for the phone's SDR view with both receivers, from its own code (sdr_link.cpp,
+# pluto_link.cpp, usb_host_link.cpp) run on a computer against a made-up ESP-SDR and a made-up PlutoSDR:
+# sdr_link_test 0 200, in firmware/oui-spy-recon-blue/test/host. Lines starting with # are notes.
+# the C5, off
+SDR {"r":"c5","srcs":["c5","pluto"],"wch":"","st":"off","on":0,"by":0,"band":"wifi24","bname":"WI-FI 2.4","ch":"ALL","chi":0,"nch":14,"f":2442,"rc":0,"rate":80000000,"bins":1024,"gain":-1,"gmax":84,"det":"max","hold":1,"bw":0,"lock":1,"slot":-1,"card":0,"fps":0,"bad":0,"usb":0,"stream":0,"inst":-1,"span":80,"sw":0,"fx":0,"pass":0,"hop":8,"fpvscan":0,"finds":0,"dus":0,"pus":0,"err":""}
+SDRBAND {"i":0,"id":"wifi24","name":"WI-FI 2.4","f":2442,"rc":0,"ch":[["1",2412],["2",2417],["3",2422],["4",2427],["5",2432],["6",2437],["7",2442],["8",2447],["9",2452],["10",2457],["11",2462],["12",2467],["13",2472],["14",2484]]}
+SDRBAND {"i":1,"id":"ble","name":"BLE","f":2440,"rc":0,"ch":[["37",2402],["0",2404],["1",2406],["2",2408],["3",2410],["4",2412],["5",2414],["6",2416],["7",2418],["8",2420],["9",2422],["10",2424],["38",2426],["11",2428],["12",2430],["13",2432],["14",2434],["15",2436],["16",2438],["17",2440],["18",2442],["19",2444],["20",2446],["21",2448],["22",2450],["23",2452],["24",2454],["25",2456],["26",2458],["27",2460],["28",2462],["29",2464],["30",2466],["31",2468],["32",2470],["33",2472],["34",2474],["35",2476],["36",2478],["39",2480]]}
+SDRBAND {"i":2,"id":"unii1","name":"UNII-1","f":5210,"rc":0,"ch":[["36",5180],["40",5200],["44",5220],["48",5240]]}
+SDRBAND {"i":3,"id":"unii2a","name":"UNII-2A","f":5290,"rc":0,"ch":[["52",5260],["56",5280],["60",5300],["64",5320]]}
+SDRBAND {"i":4,"id":"unii2c","name":"UNII-2C","f":5610,"rc":0,"ch":[["100",5500],["104",5520],["108",5540],["112",5560],["116",5580],["120",5600],["124",5620],["128",5640],["132",5660],["136",5680],["140",5700],["144",5720]]}
+SDRBAND {"i":5,"id":"unii3","name":"UNII-3","f":5785,"rc":0,"ch":[["149",5745],["153",5765],["157",5785],["161",5805],["165",5825]]}
+SDRBAND {"i":6,"id":"wifi5","name":"5G WI-FI","f":5500,"rc":0,"ch":[],"sw":1,"lo":5150,"hi":5850}
+SDRBAND {"i":7,"id":"mon58","name":"5.8 FPV SCAN","f":5795,"rc":0,"ch":[],"sw":1,"lo":5640,"hi":5950}
+SDRBAND {"i":8,"id":"fpvr","name":"FPV R","f":5788,"rc":0,"ch":[["R1",5658],["R2",5695],["R3",5732],["R4",5769],["R5",5806],["R6",5843],["R7",5880],["R8",5917]]}
+SDRBAND {"i":9,"id":"fpva","name":"FPV A","f":5795,"rc":0,"ch":[["A1",5865],["A2",5845],["A3",5825],["A4",5805],["A5",5785],["A6",5765],["A7",5745],["A8",5725]]}
+SDRBAND {"i":10,"id":"fpvb","name":"FPV B","f":5800,"rc":0,"ch":[["B1",5733],["B2",5752],["B3",5771],["B4",5790],["B5",5809],["B6",5828],["B7",5847],["B8",5866]]}
+SDRBAND {"i":11,"id":"fpve","name":"FPV E","f":5795,"rc":0,"ch":[["E1",5705],["E2",5685],["E3",5665],["E4",5645],["E5",5885],["E6",5905],["E7",5925],["E8",5945]]}
+SDRBAND {"i":12,"id":"fpvf","name":"FPV F","f":5810,"rc":0,"ch":[["F1",5740],["F2",5760],["F3",5780],["F4",5800],["F5",5820],["F6",5840],["F7",5860],["F8",5880]]}
+SDRBAND {"i":13,"id":"fpvl","name":"FPV L","f":5492,"rc":0,"ch":[["L1",5362],["L2",5399],["L3",5436],["L4",5473],["L5",5510],["L6",5547],["L7",5584],["L8",5621]]}
+SDRBAND {"i":14,"id":"elrs24","name":"ELRS 2.4","f":2440,"rc":0,"ch":[["LO",2420],["HI",2460]]}
+SDRBAND {"i":15,"id":"dji24","name":"DJI 2.4","f":2442,"rc":0,"ch":[["LO",2422],["HI",2462]]}
+SDRBAND {"i":16,"id":"dji58","name":"DJI 5.8","f":5785,"rc":0,"ch":[["LO",5745],["MID",5785],["HI",5825]]}
+SDRBAND {"i":17,"id":"unii4","name":"UNII-4 V2X","f":5885,"rc":0,"ch":[["169",5845],["173",5865],["177",5885],["V2X",5910]]}
+SDRBAND {"i":18,"id":"wifi6e","name":"6E LOW","f":5975,"rc":0,"ch":[["6E1",5955],["6E5",5975],["6E9",5995]]}
+SDRBAND {"i":19,"id":"cell21","name":"CELL 2.1 B1/66","f":2155,"rc":0,"ch":[],"sw":1,"lo":2110,"hi":2200}
+SDRBAND {"i":20,"id":"cell23","name":"CELL 2.3 B40","f":2350,"rc":0,"ch":[],"sw":1,"lo":2300,"hi":2400}
+SDRBAND {"i":21,"id":"cell25","name":"CELL 2.5 N41","f":2593,"rc":0,"ch":[],"sw":1,"lo":2496,"hi":2690}
+SDRBAND {"i":22,"id":"ps49","name":"4.9 PUBLIC SAFETY","f":4965,"rc":0,"ch":[]}
+SDRBAND {"i":23,"id":"all24","name":"ALL 2.4 GHZ","f":2405,"rc":0,"ch":[],"sw":1,"lo":2095,"hi":2715}
+SDRBAND {"i":24,"id":"all5","name":"ALL 5 GHZ","f":5365,"rc":0,"ch":[],"sw":1,"lo":4730,"hi":6000}
+SDRBAND {"i":25,"id":"manual","name":"MANUAL","f":2442,"rc":2,"ch":[]}
+OK sdr bands 26
+# its receiver changed, and on: nothing plugged in
+SDR {"r":"pluto","srcs":["c5","pluto"],"usbc":"off","rx":[70,6000],"sps":[56,40,20,10,5,3],"wch":"","st":"off","on":0,"by":0,"band":"wifi24","bname":"WI-FI 2.4","ch":"ALL","chi":0,"nch":14,"f":2442,"rc":0,"rate":56000000,"bins":1024,"gain":-1,"gmax":71,"det":"max","hold":1,"bw":0,"lock":1,"slot":-1,"card":0,"fps":0,"bad":0,"usb":0,"stream":0,"inst":-1,"span":56,"sw":0,"fx":0,"pass":0,"hop":8,"fpvscan":0,"finds":0,"dus":0,"pus":0,"err":""}
+SDR {"r":"pluto","srcs":["c5","pluto"],"usbc":"none","rx":[70,6000],"sps":[56,40,20,10,5,3],"wch":"","st":"plug","on":1,"by":2,"band":"manual","bname":"MANUAL","ch":"ALL","chi":0,"nch":0,"f":2437,"rc":0,"rate":56000000,"bins":1024,"gain":-1,"gmax":71,"det":"max","hold":1,"bw":0,"lock":1,"slot":-1,"card":0,"fps":0,"bad":0,"usb":0,"stream":0,"inst":-1,"span":56,"sw":0,"fx":0,"pass":0,"hop":8,"fpvscan":0,"finds":0,"dus":0,"pus":0,"err":""}
+# plugged in
+SDR {"r":"pluto","srcs":["c5","pluto"],"usbc":"pluto","rx":[70,6000],"sps":[56,40,20,10,5,3],"wch":"","st":"start","on":1,"by":2,"band":"manual","bname":"MANUAL","ch":"ALL","chi":0,"nch":0,"f":2437,"rc":0,"rate":56000000,"bins":1024,"gain":-1,"gmax":71,"det":"max","hold":1,"bw":0,"lock":1,"slot":-1,"card":0,"fps":0,"bad":0,"usb":0,"stream":0,"inst":-1,"span":56,"sw":0,"fx":0,"pass":0,"hop":8,"fpvscan":0,"finds":0,"dus":0,"pus":0,"err":""}
+SDR {"r":"pluto","srcs":["c5","pluto"],"usbc":"pluto","rx":[70,6000],"sps":[56,40,20,10,5,3],"wch":"","st":"run","on":1,"by":2,"band":"manual","bname":"MANUAL","ch":"ALL","chi":0,"nch":0,"f":2437,"rc":0,"rate":56000000,"bins":1024,"gain":-1,"gmax":71,"det":"max","hold":1,"bw":0,"lock":1,"slot":-1,"card":0,"fps":249,"bad":0,"usb":0,"stream":4,"inst":-1,"span":56,"sw":0,"fx":0,"pass":0,"hop":8,"fpvscan":0,"finds":0,"dus":0,"pus":0,"err":""}
+SDRS {"r":"pluto","seq":6,"f":2437,"sr":56000000,"n":128,"det":1,"fl":56,"d":"Tk1PT0pJSkxPUE1NSkxMTE5STE5NS01MT09PUEtNTVBMTk5XtWdMTUtPS01MTk1MTkxOTktNSlBMTktMTE5MT09MTk5LS01OTE5NTU1OTVBLTEtOTEtNTk5LTE1LTE9LTEtPT0pPTk9RTU9KT0tNTU5OTE9LTk5MSUxMTE9MT04="}
+SDRBAND {"i":0,"id":"fm","name":"FM RADIO","f":98,"rc":2,"ch":[]}
+SDRBAND {"i":1,"id":"air","name":"AIRBAND","f":127,"rc":2,"ch":[]}
+SDRBAND {"i":2,"id":"vhf","name":"VHF 136-174","f":155,"rc":1,"ch":[]}
+SDRBAND {"i":3,"id":"m315","name":"315 KEYFOBS","f":315,"rc":5,"ch":[]}
+SDRBAND {"i":4,"id":"m433","name":"433 MHZ","f":434,"rc":4,"ch":[]}
+SDRBAND {"i":5,"id":"uhf","name":"UHF 450-512","f":481,"rc":0,"ch":[],"sw":1,"lo":450,"hi":512}
+SDRBAND {"i":6,"id":"ps700","name":"700 SAFETY","f":772,"rc":3,"ch":[]}
+SDRBAND {"i":7,"id":"ps800","name":"800 SAFETY","f":860,"rc":2,"ch":[]}
+SDRBAND {"i":8,"id":"m868","name":"868 MHZ","f":866,"rc":3,"ch":[]}
+SDRBAND {"i":9,"id":"m915","name":"915 MHZ","f":915,"rc":1,"ch":[]}
+SDRBAND {"i":10,"id":"adsb","name":"ADS-B 1090","f":1090,"rc":4,"ch":[]}
+SDRBAND {"i":11,"id":"fpv13","name":"1.2/1.3 FPV","f":1220,"rc":0,"ch":[],"sw":1,"lo":1060,"hi":1380}
+SDRBAND {"i":12,"id":"fpv33","name":"3.3 FPV","f":3320,"rc":0,"ch":[],"sw":1,"lo":3150,"hi":3490}
+SDRBAND {"i":13,"id":"cell6","name":"CELL 600-900","f":790,"rc":0,"ch":[],"sw":1,"lo":615,"hi":965}
+SDRBAND {"i":14,"id":"cell18","name":"CELL 1.8-2.2","f":2000,"rc":0,"ch":[],"sw":1,"lo":1800,"hi":2200}
+SDRBAND {"i":15,"id":"cell35","name":"CELL 3.3-4.2","f":3750,"rc":0,"ch":[],"sw":1,"lo":3300,"hi":4200}
+SDRBAND {"i":16,"id":"low","name":"UNDER 1 GHZ","f":535,"rc":0,"ch":[],"sw":1,"lo":70,"hi":1000}
+SDRBAND {"i":17,"id":"mid","name":"1 TO 3 GHZ","f":2000,"rc":0,"ch":[],"sw":1,"lo":1000,"hi":3000}
+SDRBAND {"i":18,"id":"high","name":"OVER 3 GHZ","f":4500,"rc":0,"ch":[],"sw":1,"lo":3000,"hi":6000}
+SDRBAND {"i":19,"id":"wifi24","name":"WI-FI 2.4","f":2442,"rc":0,"ch":[["1",2412],["2",2417],["3",2422],["4",2427],["5",2432],["6",2437],["7",2442],["8",2447],["9",2452],["10",2457],["11",2462],["12",2467],["13",2472],["14",2484]]}
+SDRBAND {"i":20,"id":"ble","name":"BLE","f":2440,"rc":0,"ch":[["37",2402],["0",2404],["1",2406],["2",2408],["3",2410],["4",2412],["5",2414],["6",2416],["7",2418],["8",2420],["9",2422],["10",2424],["38",2426],["11",2428],["12",2430],["13",2432],["14",2434],["15",2436],["16",2438],["17",2440],["18",2442],["19",2444],["20",2446],["21",2448],["22",2450],["23",2452],["24",2454],["25",2456],["26",2458],["27",2460],["28",2462],["29",2464],["30",2466],["31",2468],["32",2470],["33",2472],["34",2474],["35",2476],["36",2478],["39",2480]]}
+SDRBAND {"i":21,"id":"unii1","name":"UNII-1","f":5210,"rc":0,"ch":[["36",5180],["40",5200],["44",5220],["48",5240]]}
+SDRBAND {"i":22,"id":"unii2a","name":"UNII-2A","f":5290,"rc":0,"ch":[["52",5260],["56",5280],["60",5300],["64",5320]]}
+SDRBAND {"i":23,"id":"unii2c","name":"UNII-2C","f":5610,"rc":0,"ch":[["100",5500],["104",5520],["108",5540],["112",5560],["116",5580],["120",5600],["124",5620],["128",5640],["132",5660],["136",5680],["140",5700],["144",5720]]}
+SDRBAND {"i":24,"id":"unii3","name":"UNII-3","f":5785,"rc":0,"ch":[["149",5745],["153",5765],["157",5785],["161",5805],["165",5825]]}
+SDRBAND {"i":25,"id":"wifi5","name":"5G WI-FI","f":5500,"rc":0,"ch":[],"sw":1,"lo":5150,"hi":5850}
+SDRBAND {"i":26,"id":"fpvr","name":"FPV R","f":5788,"rc":0,"ch":[["R1",5658],["R2",5695],["R3",5732],["R4",5769],["R5",5806],["R6",5843],["R7",5880],["R8",5917]]}
+SDRBAND {"i":27,"id":"fpva","name":"FPV A","f":5795,"rc":0,"ch":[["A1",5865],["A2",5845],["A3",5825],["A4",5805],["A5",5785],["A6",5765],["A7",5745],["A8",5725]]}
+SDRBAND {"i":28,"id":"fpvb","name":"FPV B","f":5800,"rc":0,"ch":[["B1",5733],["B2",5752],["B3",5771],["B4",5790],["B5",5809],["B6",5828],["B7",5847],["B8",5866]]}
+SDRBAND {"i":29,"id":"fpve","name":"FPV E","f":5795,"rc":0,"ch":[["E1",5705],["E2",5685],["E3",5665],["E4",5645],["E5",5885],["E6",5905],["E7",5925],["E8",5945]]}
+SDRBAND {"i":30,"id":"fpvf","name":"FPV F","f":5810,"rc":0,"ch":[["F1",5740],["F2",5760],["F3",5780],["F4",5800],["F5",5820],["F6",5840],["F7",5860],["F8",5880]]}
+SDRBAND {"i":31,"id":"fpvl","name":"FPV L","f":5492,"rc":0,"ch":[["L1",5362],["L2",5399],["L3",5436],["L4",5473],["L5",5510],["L6",5547],["L7",5584],["L8",5621]]}
+SDRBAND {"i":32,"id":"elrs24","name":"ELRS 2.4","f":2440,"rc":0,"ch":[["LO",2420],["HI",2460]]}
+SDRBAND {"i":33,"id":"dji24","name":"DJI 2.4","f":2442,"rc":0,"ch":[["LO",2422],["HI",2462]]}
+SDRBAND {"i":34,"id":"dji58","name":"DJI 5.8","f":5785,"rc":0,"ch":[["LO",5745],["MID",5785],["HI",5825]]}
+SDRBAND {"i":35,"id":"unii4","name":"UNII-4 V2X","f":5885,"rc":0,"ch":[["169",5845],["173",5865],["177",5885],["V2X",5910]]}
+SDRBAND {"i":36,"id":"wifi6e","name":"6E LOW","f":5975,"rc":0,"ch":[["6E1",5955],["6E5",5975],["6E9",5995]]}
+SDRBAND {"i":37,"id":"cell21","name":"CELL 2.1 B1/66","f":2155,"rc":0,"ch":[],"sw":1,"lo":2110,"hi":2200}
+SDRBAND {"i":38,"id":"cell23","name":"CELL 2.3 B40","f":2350,"rc":0,"ch":[],"sw":1,"lo":2300,"hi":2400}
+SDRBAND {"i":39,"id":"cell25","name":"CELL 2.5 N41","f":2593,"rc":0,"ch":[],"sw":1,"lo":2496,"hi":2690}
+SDRBAND {"i":40,"id":"ps49","name":"4.9 PUBLIC SAFETY","f":4965,"rc":0,"ch":[]}
+SDRBAND {"i":41,"id":"manual","name":"MANUAL","f":2442,"rc":2,"ch":[]}
+OK sdr bands 42
+# FM, 20 MHz of it
+OK sdr goto 98
+SDR {"r":"pluto","srcs":["c5","pluto"],"usbc":"pluto","rx":[70,6000],"sps":[56,40,20,10,5,3],"wch":"","st":"run","on":1,"by":2,"band":"manual","bname":"MANUAL","ch":"ALL","chi":0,"nch":0,"f":98,"rc":2,"rate":20000000,"bins":1024,"gain":-1,"gmax":73,"det":"max","hold":1,"bw":0,"lock":1,"slot":-1,"card":0,"fps":245,"bad":0,"usb":0,"stream":4,"inst":-1,"span":20,"sw":0,"fx":0,"pass":0,"hop":8,"fpvscan":0,"finds":0,"dus":0,"pus":0,"err":""}
+SDRS {"r":"pluto","seq":11,"f":98,"sr":20000000,"n":128,"det":1,"fl":64,"d":"TUxMS05NTktLS01LTU1MSk5PT05LS0pLTUtMTU1PTk1NSU5LT05NTE5NS0xOTE1KS0tOTU9OTU5KTEpMTk1QTVFNTkxNt3FNTU5MT1BNUE1KTUxNTU1NTkpLTExNS0tOTE9OTlNOTE1OTkxOTExMTE9MTExNTk1KS01MS0xMS0s="}
+# 433 MHz, 5 MHz of it, at 40 dB
+SDR {"r":"pluto","srcs":["c5","pluto"],"usbc":"pluto","rx":[70,6000],"sps":[56,40,20,10,5,3],"wch":"","st":"run","on":1,"by":2,"band":"manual","bname":"MANUAL","ch":"ALL","chi":0,"nch":0,"f":434,"rc":4,"rate":5000000,"bins":1024,"gain":40,"gmax":73,"det":"max","hold":1,"bw":0,"lock":1,"slot":-1,"card":0,"fps":242,"bad":0,"usb":0,"stream":4,"inst":-1,"span":5,"sw":0,"fx":0,"pass":0,"hop":8,"fpvscan":0,"finds":0,"dus":0,"pus":0,"err":""}
+SDRS {"r":"pluto","seq":15,"f":434,"sr":5000000,"n":128,"det":1,"fl":68,"d":"TU5JTUtOTk5LTktOTExNTk5MTkxMTU5LUUxLS0tLUExNS05NT05MTkxRTVBNS01MTkxNTUxNTUxNUEtLTEtNUVhPS09PTE5QTk5LTU5LZctXTkxMTlBNUEtQTE1MS0xLTE1NTk5NTkxMUE9OSkpMT05LTUtLTUtMTk5NTE1OTEs="}
+# a sweep of 70 to 1000 MHz
+SDR {"r":"pluto","srcs":["c5","pluto"],"usbc":"pluto","rx":[70,6000],"sps":[56,40,20,10,5,3],"wch":"","st":"run","on":1,"by":2,"band":"low","bname":"UNDER 1 GHZ","ch":"ALL","chi":0,"nch":0,"f":535,"rc":0,"rate":56000000,"bins":1024,"gain":40,"gmax":73,"det":"max","hold":1,"bw":0,"lock":1,"slot":-1,"card":0,"fps":273,"bad":0,"usb":0,"stream":4,"inst":-1,"span":930,"sw":1,"fx":0,"pass":149,"hop":8,"fpvscan":0,"finds":0,"dus":0,"pus":0,"err":""}
+SDRS {"r":"pluto","seq":24,"f":535,"sr":930000000,"n":128,"det":1,"fl":78,"d":"VlRrxspWWctjV1dVVVdbVFtWVVhWWFhXVlhWVllVUltVV1ZYVl1YVFtaVlVZWWJYV2HKVmRWV1hUV1VXW1ZUWFhWWF1YVllWWFdZVFhXVVdVWldVWVdYWFVVVlVWV1tbWFdXV1lTWFNVWFhcWstXVmFWU1pZvMtXV1hVU1RaVVI=","sw":1,"part":1,"at":490,"pms":149}
+# pulled out
+SDR {"r":"pluto","srcs":["c5","pluto"],"usbc":"none","rx":[70,6000],"sps":[56,40,20,10,5,3],"wch":"","st":"plug","on":1,"by":2,"band":"low","bname":"UNDER 1 GHZ","ch":"ALL","chi":0,"nch":0,"f":535,"rc":0,"rate":56000000,"bins":1024,"gain":40,"gmax":73,"det":"max","hold":1,"bw":0,"lock":1,"slot":-1,"card":0,"fps":0,"bad":0,"usb":0,"stream":4,"inst":-1,"span":930,"sw":1,"fx":0,"pass":149,"hop":8,"fpvscan":0,"finds":0,"dus":0,"pus":0,"err":""}
+# one that ends at 3800 MHz, 20 MHz at once
+SDR {"r":"pluto","srcs":["c5","pluto"],"usbc":"pluto","rx":[325,3800],"sps":[20,10,5,3],"wch":"","st":"run","on":1,"by":2,"band":"manual","bname":"MANUAL","ch":"ALL","chi":0,"nch":0,"f":2430,"rc":2,"rate":20000000,"bins":1024,"gain":40,"gmax":71,"det":"max","hold":1,"bw":0,"lock":1,"slot":-1,"card":0,"fps":428,"bad":0,"usb":0,"stream":4,"inst":-1,"span":20,"sw":0,"fx":0,"pass":0,"hop":8,"fpvscan":0,"finds":0,"dus":0,"pus":0,"err":""}
+SDRS {"r":"pluto","seq":27,"f":2430,"sr":20000000,"n":128,"det":1,"fl":68,"d":"T01LTU9MT09NTk9OTU1MT0xNS05PS01NTFBMTU5LTr/LT05OTUtNTk5OTEtPTUpNTU9KUU1OT0pMUU1MTU1NTEtNT09MTk1OTExOUE5OT1BMS0tMT01MTE5LTU1MTE5MTE9MTUxNTk9NSktMTVBPS0tLTE1MUE1MTUxLTU1NTUw="}
+SDRBAND {"i":0,"id":"m433","name":"433 MHZ","f":434,"rc":4,"ch":[]}
+SDRBAND {"i":1,"id":"uhf","name":"UHF 450-512","f":481,"rc":0,"ch":[],"sw":1,"lo":450,"hi":512}
+SDRBAND {"i":2,"id":"ps700","name":"700 SAFETY","f":772,"rc":3,"ch":[]}
+SDRBAND {"i":3,"id":"ps800","name":"800 SAFETY","f":860,"rc":2,"ch":[]}
+SDRBAND {"i":4,"id":"m868","name":"868 MHZ","f":866,"rc":3,"ch":[]}
+SDRBAND {"i":5,"id":"m915","name":"915 MHZ","f":915,"rc":1,"ch":[]}
+SDRBAND {"i":6,"id":"adsb","name":"ADS-B 1090","f":1090,"rc":4,"ch":[]}
+SDRBAND {"i":7,"id":"fpv13","name":"1.2/1.3 FPV","f":1220,"rc":0,"ch":[],"sw":1,"lo":1060,"hi":1380}
+SDRBAND {"i":8,"id":"fpv33","name":"3.3 FPV","f":3320,"rc":0,"ch":[],"sw":1,"lo":3150,"hi":3490}
+SDRBAND {"i":9,"id":"cell6","name":"CELL 600-900","f":790,"rc":0,"ch":[],"sw":1,"lo":615,"hi":965}
+SDRBAND {"i":10,"id":"cell18","name":"CELL 1.8-2.2","f":2000,"rc":0,"ch":[],"sw":1,"lo":1800,"hi":2200}
+SDRBAND {"i":11,"id":"cell35","name":"CELL 3.3-4.2","f":3550,"rc":0,"ch":[],"sw":1,"lo":3300,"hi":3800}
+SDRBAND {"i":12,"id":"low","name":"UNDER 1 GHZ","f":662,"rc":0,"ch":[],"sw":1,"lo":325,"hi":1000}
+SDRBAND {"i":13,"id":"mid","name":"1 TO 3 GHZ","f":2000,"rc":0,"ch":[],"sw":1,"lo":1000,"hi":3000}
+SDRBAND {"i":14,"id":"high","name":"OVER 3 GHZ","f":3400,"rc":0,"ch":[],"sw":1,"lo":3000,"hi":3800}
+SDRBAND {"i":15,"id":"wifi24","name":"WI-FI 2.4","f":2442,"rc":0,"ch":[["1",2412],["2",2417],["3",2422],["4",2427],["5",2432],["6",2437],["7",2442],["8",2447],["9",2452],["10",2457],["11",2462],["12",2467],["13",2472],["14",2484]]}
+SDRBAND {"i":16,"id":"ble","name":"BLE","f":2440,"rc":0,"ch":[["37",2402],["0",2404],["1",2406],["2",2408],["3",2410],["4",2412],["5",2414],["6",2416],["7",2418],["8",2420],["9",2422],["10",2424],["38",2426],["11",2428],["12",2430],["13",2432],["14",2434],["15",2436],["16",2438],["17",2440],["18",2442],["19",2444],["20",2446],["21",2448],["22",2450],["23",2452],["24",2454],["25",2456],["26",2458],["27",2460],["28",2462],["29",2464],["30",2466],["31",2468],["32",2470],["33",2472],["34",2474],["35",2476],["36",2478],["39",2480]]}
+SDRBAND {"i":17,"id":"elrs24","name":"ELRS 2.4","f":2440,"rc":0,"ch":[["LO",2420],["HI",2460]]}
+SDRBAND {"i":18,"id":"dji24","name":"DJI 2.4","f":2442,"rc":0,"ch":[["LO",2422],["HI",2462]]}
+SDRBAND {"i":19,"id":"cell21","name":"CELL 2.1 B1/66","f":2155,"rc":0,"ch":[],"sw":1,"lo":2110,"hi":2200}
+SDRBAND {"i":20,"id":"cell23","name":"CELL 2.3 B40","f":2350,"rc":0,"ch":[],"sw":1,"lo":2300,"hi":2400}
+SDRBAND {"i":21,"id":"cell25","name":"CELL 2.5 N41","f":2593,"rc":0,"ch":[],"sw":1,"lo":2496,"hi":2690}
+SDRBAND {"i":22,"id":"manual","name":"MANUAL","f":2442,"rc":2,"ch":[]}
+OK sdr bands 23
+# one without a radio
+SDR {"r":"pluto","srcs":["c5","pluto"],"usbc":"pluto","rx":[325,3800],"sps":[20,10,5,3],"wch":"","st":"fail","on":1,"by":2,"band":"manual","bname":"MANUAL","ch":"ALL","chi":0,"nch":0,"f":2430,"rc":2,"rate":20000000,"bins":1024,"gain":40,"gmax":71,"det":"max","hold":1,"bw":0,"lock":1,"slot":-1,"card":0,"fps":0,"bad":0,"usb":0,"stream":4,"inst":-1,"span":20,"sw":0,"fx":0,"pass":0,"hop":8,"fpvscan":0,"finds":0,"dus":0,"pus":0,"err":"no AD936x radio in it"}
+# back to the C5
+SDR {"r":"c5","srcs":["c5","pluto"],"wch":"","st":"run","on":1,"by":2,"band":"manual","bname":"MANUAL","ch":"ALL","chi":0,"nch":0,"f":2437,"rc":0,"rate":80000000,"bins":1024,"gain":-1,"gmax":84,"det":"max","hold":1,"bw":0,"lock":1,"slot":2,"card":0,"fps":189,"bad":0,"usb":0,"stream":4,"inst":-1,"span":80,"sw":0,"fx":0,"pass":0,"hop":8,"fpvscan":0,"finds":0,"dus":0,"pus":0,"err":""}
+SDRS {"r":"c5","seq":33,"f":2437,"sr":80000000,"n":128,"det":1,"fl":64,"d":"QEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAoEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEA="}
