@@ -12,6 +12,7 @@ import 'package:ouispy_mesh/data/blue_modes.dart';
 import 'package:ouispy_mesh/data/board_doctor.dart';
 import 'package:ouispy_mesh/data/dashboard.dart';
 import 'package:ouispy_mesh/data/det_kinds.dart';
+import 'package:ouispy_mesh/data/exp_flags.dart';
 import 'package:ouispy_mesh/data/firmware.dart';
 import 'package:ouispy_mesh/data/local_mesh.dart';
 import 'package:ouispy_mesh/data/model.dart';
@@ -1105,7 +1106,7 @@ void main() {
     Wardrive.I.cancelTimersForTest();
   });
 
-  testWidgets('25. LiteFirmwareView shows Stable and Nightly controls and switches cleanly', (tester) async {
+  testWidgets('25. LiteFirmwareView shows Stable and Experimental controls and switches cleanly', (tester) async {
     SharedPreferences.setMockInitialValues({});
     FlutterSecureStorage.setMockInitialValues({});
     final m = Model();
@@ -1120,13 +1121,18 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('Stable'), findsOneWidget);
-    expect(find.text('Nightly'), findsOneWidget);
+    expect(find.text('Experimental'), findsOneWidget);
 
-    await tester.tap(find.text('Nightly'));
+    final first = isExperimentalBuild ? ('Stable', 'stable') : ('Experimental', 'experimental');
+    final second = isExperimentalBuild ? ('Experimental', 'experimental') : ('Stable', 'stable');
+    await tester.tap(find.text(first.$1));
     await tester.pumpAndSettle();
-
     final prefs = await SharedPreferences.getInstance();
-    expect(prefs.getString('lite_fw_channel'), 'nightly');
+    expect(prefs.getString('lite_fw_channel'), first.$2);
+
+    await tester.tap(find.text(second.$1));
+    await tester.pumpAndSettle();
+    expect(prefs.getString('lite_fw_channel'), second.$2);
     expect(tester.takeException(), isNull);
   });
 }

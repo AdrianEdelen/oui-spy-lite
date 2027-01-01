@@ -875,11 +875,11 @@ class _LiteSettingsViewState extends State<LiteSettingsView> {
                 ),
               ],
             ),
-            if (isNightlyBuild)
+            if (isExperimentalBuild)
               Padding(
                 padding: const EdgeInsets.fromLTRB(20, 12, 20, 0),
                 child: Text(
-                  'Channel: Nightly${appBuildSha.isNotEmpty ? ' · $appBuildSha' : ''}',
+                  'Channel: Experimental${appBuildSha.isNotEmpty ? ' · $appBuildSha' : ''}',
                   style: T.meta,
                 ),
               ),
