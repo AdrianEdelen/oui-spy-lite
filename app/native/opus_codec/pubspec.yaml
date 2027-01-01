@@ -1,7 +1,0 @@
-name: opus_codec
-description: Stubbed pure-Dart Opus codec (stripped in OUI-SPY Lite).
-version: 1.0.0
-publish_to: none
-
-environment:
-  sdk: ^3.11.5

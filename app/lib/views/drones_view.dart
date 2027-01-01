@@ -10,8 +10,6 @@ import 'package:latlong2/latlong.dart' hide Path;
 
 import '../data/drone_links.dart';
 import '../data/drone_log.dart' show DroneLog;
-import '../data/dronescout.dart' show DroneScout;
-import '../data/ds_ours.dart';
 import '../data/model.dart';
 import '../data/rid_facts.dart';
 import '../data/rid_lookup.dart';
@@ -21,14 +19,10 @@ import '../theme.dart';
 import 'car_lines.dart' show lineLayer;
 import 'common.dart';
 import 'det_menu.dart';
-import 'drone_kit_view.dart';
 import 'export_sheet.dart';
-import 'fpv_view.dart';
-import '../data/fpv.dart';
-import '../data/rotor_mic.dart';
-import 'rotor_mic_view.dart';
 import 'feed_view.dart';
-import 'heard_here.dart' show detLocLabel, heardLine, heardMarker, heardOf, seenAt, showDetectionCard;
+import 'heard_here.dart' show detLocLabel, heardLine, heardMarker, heardOf, showDetectionCard;
+import 'lite_device_view.dart';
 import 'live_drones.dart' show TrackLayers, TrackPieces;
 import 'map_layers.dart' show LabelLayer, MapKeep, perFrame;
 import 'wd_flag.dart' show RedLabels, redLabelAvoid;
@@ -68,34 +62,10 @@ class DronesView extends StatelessWidget {
   Widget build(BuildContext context) {
     final m = App.I.m;
     return ShownBuilder(
-      listenable: Listenable.merge([m, RidLookup.I, Fpv.I, RotorMic.I, droneKind]),
+      listenable: Listenable.merge([m, RidLookup.I]),
       builder: (context, _) {
         final w = m.droneWindow;
-        // one feed: Remote ID drones and the FPV transmitters the Recon's receiver finds
-        final kind = droneKind.value;
-        final since = w.hours > 0 ? m.now - w.hours * 3600 : (w.hours == 0 ? w.since : 0.0);
-        final fpv = kind == 'rid' || kind == 'rotor'
-            ? <FpvDet>[]
-            : [
-                for (final d in Fpv.I.dets)
-                  if (d.ts >= since && (w.hours != 0 || d.ts <= w.until)) d,
-              ];
-        final fpvLive = [
-          for (final d in fpv)
-            if (m.now - d.ts < droneLiveS) d,
-        ];
-        final list = kind == 'fpv' || kind == 'rotor' ? <Drone>[] : m.windowDrones;
-        // the rotors this phone's microphone heard (Rotor mic): in Everything and their own
-        final rot = kind == 'rid' || kind == 'fpv'
-            ? <RotorDet>[]
-            : [
-                for (final d in RotorMic.I.dets)
-                  if (d.end >= since && (w.hours != 0 || d.start <= w.until)) d,
-              ];
-        final rotLive = [
-          for (final d in rot)
-            if (RotorMic.I.isLive(d)) d,
-        ];
+        final list = m.windowDrones;
         final live = list.where((d) => m.now - d.last < droneLiveS).toList();
         final past = list.where((d) => m.now - d.last >= droneLiveS).toList();
         for (final d in list) {
@@ -103,11 +73,6 @@ class DronesView extends StatelessWidget {
         }
         final car = CarSplit.of(context); // a car's low, wide screen: the figures and switches beside the list
         final kpis = _Kpis(all: list, live: live);
-        final kinds = Seg<String>(
-          items: const [('all', 'Everything'), ('rid', 'Remote ID'), ('fpv', '5.8 GHz FPV'), ('rotor', 'Rotor mic')],
-          value: kind,
-          onChanged: (v) => droneKind.value = v,
-        );
         final window = ChipRow(
           children: [
             for (final h in [1, 4, 8, 24])
@@ -133,189 +98,33 @@ class DronesView extends StatelessWidget {
           child: ListView(
             padding: const EdgeInsets.only(bottom: 20),
             children: [
-              // our DroneScout bridges, each a line: on or not, heard by what
-              const _DsOursLines(),
-              if (!car) ...[kpis, window, Padding(padding: const EdgeInsets.fromLTRB(16, 0, 16, 4), child: kinds)],
-              if (kind != 'rid' && kind != 'rotor' && Fpv.I.info != null) const _FpvReceiver(),
-              // the rotor module on this phone's microphone: Listen, the level, the mark
-              if (kind == 'rotor') const RotorMicPanel(),
-              if (live.isNotEmpty || fpvLive.isNotEmpty || rotLive.isNotEmpty) ...[
-                SectionHead('In the air now', trailing: Tag('${live.length + fpvLive.length + rotLive.length} live', color: C.hot)),
+              if (!car) ...[kpis, window],
+              if (live.isNotEmpty) ...[
+                SectionHead('In the air now', trailing: Tag('${live.length} live', color: C.hot)),
                 for (final d in live) _DroneCard(d, live: true),
-                if (fpvLive.isNotEmpty)
-                  Panel(
-                    padding: EdgeInsets.zero,
-                    edge: C.orange,
-                    child: Column(children: [for (final d in fpvLive) FpvDetRow(d)]),
-                  ),
-                if (rotLive.isNotEmpty)
-                  Panel(
-                    padding: EdgeInsets.zero,
-                    edge: C.hot,
-                    child: Column(children: [for (final d in rotLive) RotorDetRow(d)]),
-                  ),
               ],
-              if (list.isEmpty && fpv.isEmpty && rot.isEmpty)
+              if (list.isEmpty)
                 linkEmpty(
                   context,
                   'Nothing in the air',
-                  switch (kind) {
-                    'fpv' => 'No FPV transmitter was found in this window.',
-                    'rotor' => RotorMic.I.listening ? 'The Recon heard no rotor in this window.' : "Switch on Listen: the Recon's microphone listens for rotors.",
-                    _ => 'No drone was heard in this window.',
-                  },
+                  'No drone was heard in this window.',
                   icon: Ph.drone,
                 )
               else ...[
-                SectionHead('Heard in this window', trailing: Text('${past.length + fpv.length - fpvLive.length + rot.length - rotLive.length}', style: T.code)),
+                SectionHead('Heard in this window', trailing: Text('${past.length}', style: T.code)),
                 for (final d in past) _DroneCard(d, live: false),
-                if (fpv.length > fpvLive.length)
-                  Panel(
-                    padding: EdgeInsets.zero,
-                    child: Column(
-                      children: [
-                        for (final (k, d) in [
-                          for (final d in fpv)
-                            if (m.now - d.ts >= droneLiveS) d,
-                        ].indexed) ...[if (k > 0) const Divider(indent: 16, endIndent: 16, color: C.silkLine), FpvDetRow(d)],
-                      ],
-                    ),
-                  ),
-                if (rot.length > rotLive.length)
-                  Panel(
-                    padding: EdgeInsets.zero,
-                    child: Column(
-                      children: [
-                        for (final (k, d) in [
-                          for (final d in rot)
-                            if (!RotorMic.I.isLive(d)) d,
-                        ].indexed) ...[if (k > 0) const Divider(indent: 16, endIndent: 16, color: C.silkLine), RotorDetRow(d)],
-                      ],
-                    ),
-                  ),
               ],
             ],
           ),
         );
-        return car ? CarSplit(side: [kinds, kpis, window], child: page) : page;
+        return car ? CarSplit(side: [kpis, window], child: page) : page;
       },
     );
   }
 }
 
-/// Which kinds the Drones feed shows: all, Remote ID, FPV, or the rotors this phone heard.
+/// Which kinds the Drones feed shows (kept for compatibility).
 final droneKind = ValueNotifier<String>('all');
-
-/// Our DroneScout bridges (ds_ours.dart, called ours from a bridge's page), each a line at the top
-/// of the tab: ON while heard in the last minute, by which node or this phone and how long ago;
-/// else when it was last heard. Nothing while none is ours. A tap opens its page.
-class _DsOursLines extends StatefulWidget {
-  const _DsOursLines();
-  @override
-  State<_DsOursLines> createState() => _DsOursLinesState();
-}
-
-class _DsOursLinesState extends State<_DsOursLines> {
-  Timer? _tick;
-
-  @override
-  void initState() {
-    super.initState();
-    // ON goes quiet with no news coming in: read again every few seconds
-    _tick = Timer.periodic(const Duration(seconds: 5), (_) {
-      if (mounted && App.I.s.dsOurs.isNotEmpty) setState(() {});
-    });
-  }
-
-  @override
-  void dispose() {
-    _tick?.cancel();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) => ListenableBuilder(
-    listenable: Listenable.merge([App.I.m, DroneScout.I]),
-    builder: (context, _) {
-      final m = App.I.m;
-      final ours = App.I.s.dsOurs.toList()..sort();
-      if (ours.isEmpty) return const SizedBox.shrink();
-      return Column(children: [for (final mac in ours) _line(context, m, mac)]);
-    },
-  );
-
-  Widget _line(BuildContext context, Model m, String mac) {
-    final h = dsLastHeard(m, mac);
-    final on = h != null && m.now - h.at < dsOnS;
-    final alias = m.aliasOf(mac);
-    final a = h == null ? '' : ago(h.at);
-    final state = h == null
-        ? 'not heard yet'
-        : (on ? 'ON  ·  heard by ${h.by} ${a == 'now' ? 'just now' : '$a ago'}' : 'OFF  ·  last heard ${seenAt(h.at)} by ${h.by}');
-    return Panel(
-      key: ValueKey('dsOurs:$mac'),
-      margin: const EdgeInsets.fromLTRB(16, 8, 16, 0),
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-      edge: on ? C.green : null,
-      onTap: () => openDevice(context, mac),
-      child: Row(
-        children: [
-          Dot(on ? C.green : C.muted, size: 7),
-          const SizedBox(width: 9),
-          // one text that wraps, never cut short
-          Expanded(
-            child: Text.rich(
-              TextSpan(
-                children: [
-                  TextSpan(text: alias.isEmpty ? 'DRONESCOUT' : 'DRONESCOUT  ·  ${alias.toUpperCase()}', style: T.silk),
-                  TextSpan(text: '   $state', style: T.meta.copyWith(fontSize: 12.5, color: on ? C.green : C.muted)),
-                ],
-              ),
-            ),
-          ),
-          const SizedBox(width: 6),
-          const Icon(Ph.caretRight, size: 16, color: C.silkMark),
-        ],
-      ),
-    );
-  }
-}
-
-/// The receiver itself: a live thumbnail, where it is tuned, and the way to its screen.
-class _FpvReceiver extends StatelessWidget {
-  const _FpvReceiver();
-  @override
-  Widget build(BuildContext context) {
-    final i = Fpv.I.info!;
-    return Panel(
-      edge: i.video ? C.green : null,
-      padding: const EdgeInsets.all(10),
-      onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const FpvView())),
-      child: Row(
-        children: [
-          const FpvThumb(),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text('FPV RECEIVER', style: T.silk),
-                const SizedBox(height: 4),
-                Text('${i.channelName}  ${i.mhz} MHz', style: T.row),
-                const SizedBox(height: 2),
-                Text(
-                  i.video ? 'Video, ${(i.level * 100).round()}% signal' : (i.scanning ? 'Scanning' : 'No signal'),
-                  style: T.meta.copyWith(color: i.video ? C.green : C.muted),
-                ),
-              ],
-            ),
-          ),
-          const Icon(Ph.caretRight, size: 16, color: C.silkMark),
-        ],
-      ),
-    );
-  }
-}
 
 class _DroneCard extends StatelessWidget {
   const _DroneCard(this.d, {required this.live});
@@ -696,7 +505,7 @@ class _DroneDetailState extends State<DroneDetail> {
                 children: [
                   for (final (lm, ls) in d.links)
                     InkWell(
-                      onTap: () => openDevicePage(context, lm),
+                      onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => LiteDeviceView(mac: lm.toUpperCase()))),
                       child: Padding(
                         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
                         child: Row(
@@ -720,7 +529,6 @@ class _DroneDetailState extends State<DroneDetail> {
                     ),
                 ],
               ),
-            DroneKitSection(drone: d),
             SectionHead(
               'Past flights',
               trailing: HeadKey(

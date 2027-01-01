@@ -21,7 +21,6 @@ import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 
 import 'desk.dart' show deskBuild, deskMac, theMachine, thisMachine;
-import 'desk_keep.dart';
 import 'map_area.dart';
 import 'recon_tile.dart';
 import 'saved_maps.dart';
@@ -72,7 +71,7 @@ class MapMaker extends ChangeNotifier {
     : _newClient = client ?? http.Client.new,
       _given = maps,
       _room = room ?? ownFree,
-      _keep = keep ?? ((on) => deskBuild ? DeskKeep.I.making(on) : unawaited(AndroidCards.awake(on)));
+      _keep = keep ?? ((on) => unawaited(AndroidCards.awake(on)));
 
   static MapMaker I = MapMaker();
 

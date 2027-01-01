@@ -4,7 +4,6 @@ import android.Manifest
 import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothManager
 import android.content.Context
-import android.content.Intent
 import android.content.pm.PackageManager
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteDatabaseCorruptException
@@ -17,11 +16,8 @@ import android.os.StatFs
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
-import io.flutter.FlutterInjector
-import io.flutter.embedding.engine.Beside
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.embedding.engine.FlutterEngineCache
-import io.flutter.embedding.engine.dart.DartExecutor
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 import kotlin.concurrent.thread
@@ -30,13 +26,11 @@ import kotlin.concurrent.thread
  * The app itself (its link to the board, the reconnects, the feed it records) runs in one Flutter engine, kept by the
  * process and not by its screen. Swiping the app away, or Android closing the screen, used to destroy the engine with it:
  * the Bluetooth plugin disconnects the board when it is let go, and nothing was left to reconnect, while LinkService kept
- * the process and its notification up (connected, by the look of it, till the app was opened again). Now only the screen
- * comes and goes (MainActivity); the engine carries on as long as the process does, and a screen opened again shows it as
- * it is. In a car it can start without one ([behind]).
+ * the process and its notification up. Now only the screen comes and goes (MainActivity); the engine carries on as long as
+ * the process does, and a screen opened again shows it as it is.
  */
 object AppEngine {
     private const val NAME = "ouispy" // the one engine, in FlutterEngineCache
-    private const val WORD_MS = 60_000L
     private val main = Handler(Looper.getMainLooper())
 
     /** The app's screen, while there is one. */
@@ -44,75 +38,16 @@ object AppEngine {
 
     fun get(c: Context): FlutterEngine {
         val cache = FlutterEngineCache.getInstance()
-        return cache.get(NAME) ?: FlutterEngine(c.applicationContext, Drawing.args(c)).also { cache.put(NAME, it) }
+        return cache.get(NAME) ?: FlutterEngine(c.applicationContext).also { cache.put(NAME, it) }
     }
 
-    /** The app's own calls to Android answered: by a screen that opens, or before the app starts without one. */
+    /** The app's own calls to Android answered by a screen that opens. */
     fun wire(c: Context, e: FlutterEngine) {
         val app = c.applicationContext
-        appContext = app
         e.plugins.add(FilesPlugin()) // files a file manager reaches (public_files.dart)
-        e.plugins.add(CardPlugin()) // a microSD card in a USB-C reader, for the map maker (sd_card.dart)
-        e.plugins.add(PlutoUsbPlugin())
-        CellNetworks.wire(app,e.dartExecutor.binaryMessenger)
         e.plugins.add(ApkInstaller()) // the in-app updater's checked APK to Android's installer (updater.dart)
-        TalkAudio.attach(app, e.dartExecutor.binaryMessenger) // TALK's speaker and microphone (talk_audio.dart)
-        AutoLink.wire(e.dartExecutor.binaryMessenger) // a car's own screen, through Android Auto (auto_desk.dart)
         MethodChannel(e.dartExecutor.binaryMessenger, "ouispy/perm").setMethodCallHandler { call, result -> answer(app, call, result) }
     }
-
-    /**
-     * In a car, with the driver in another app: the app goes on behind it, started there without a screen if it does not
-     * run (Android ended it, or the radio's own cleaner did). Called while Android lets a service start: from what a plug
-     * starts (UsbOpenActivity). The service first: it is what keeps the app running.
-     */
-    fun behind(c: Context) {
-        val app = c.applicationContext
-        if (running()) {
-            try {
-                LinkService.sync(app)
-            } catch (_: Exception) {
-            }
-            return
-        }
-        LinkService.cable(app, CarTrip.name(app) ?: "Recon", false)
-        start(app)
-    }
-
-    private fun running() = FlutterEngineCache.getInstance().get(NAME)?.dartExecutor?.isExecutingDart == true
-
-    /** The app started with no screen, with LinkService up. Nothing heard of a Recon from it in a minute: it is not kept. */
-    fun start(c: Context) {
-        val app = c.applicationContext
-        main.post { unseen(app) }
-        main.removeCallbacks(noWord)
-        main.postDelayed(noWord, WORD_MS)
-        wordTo = app
-    }
-
-    /** The app started with its screen closed, if it does not run. */
-    private fun unseen(app: Context) {
-        if (running()) return
-        val e = get(app)
-        wire(app, e)
-        e.lifecycleChannel.appIsPaused()
-        e.navigationChannel.setInitialRoute("/")
-        e.dartExecutor.executeDartEntrypoint(DartExecutor.DartEntrypoint.createDefault())
-    }
-
-    /** The app for a car's own screen (AutoService), the phone in a pocket. */
-    fun forCar(c: Context) = unseen(c.applicationContext)
-
-    /** An engine beside the app's, which runs: [name] of [library] in it. */
-    fun beside(library: String, name: String): FlutterEngine? {
-        val first = FlutterEngineCache.getInstance().get(NAME)?.takeIf { it.dartExecutor.isExecutingDart } ?: return null
-        val code = FlutterInjector.instance().flutterLoader().findAppBundlePath()
-        return Beside.spawn(first, appContext ?: return null, DartExecutor.DartEntrypoint(code, library, name))
-    }
-
-    private var appContext: Context? = null
-    private var wordTo: Context? = null
-    private val noWord = Runnable { wordTo?.let { LinkService.cable(it, null, false) } }
 
     // Android 12+ asks for "Nearby devices" (Bluetooth scan + connect) at runtime; older
     // versions scan for Bluetooth under location. flutter_reactive_ble asks for neither.
@@ -124,17 +59,12 @@ object AppEngine {
 
     fun bleGranted(c: Context) = blePerms.all { c.checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED }
 
-    // TALK's microphone (TalkAudio.kt): asked for the first time the phone's microphone talks
-    fun micGranted(c: Context) = c.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
-
     private fun answer(app: Context, call: MethodCall, result: MethodChannel.Result) {
         when (call.method) {
             "ble" -> if (bleGranted(app)) result.success(true) else screen?.askBle(result) ?: result.success(false)
             "bleGranted" -> result.success(bleGranted(app))
-            "mic" -> if (micGranted(app)) result.success(true) else screen?.askMic(result) ?: result.success(false)
-            "micGranted" -> result.success(micGranted(app))
             // a board's pairing as Android keeps it: whether there is one, and dropping it
-            // (a Recon that forgot this phone refuses the old keys until the phone forgets too)
+            // (a board that forgot this phone refuses the old keys until the phone forgets too)
             "bleBonded" -> result.success(bonded(app, call.argument<String>("id")) != null)
             "bleUnbond" -> result.success(unbond(app, call.argument<String>("id")))
             // the app's last crash, written by OuiSpyApp; handed over once, then gone
@@ -151,51 +81,17 @@ object AppEngine {
                 LinkService.wardriving = call.argument<Boolean>("on") == true
                 result.success(kept(app))
             }
-            // a car's radio, or a phone: what this device says of itself (car_screen.dart)
-            "car" -> result.success(CarFacts.of(app))
-            "openAutoSettings" -> result.success(CarFacts.openAutoSettings(app))
             // how much the storage the app keeps its things on has free (macdb.dart DiskSpare)
             "room" -> result.success(StatFs(app.filesDir.path).availableBytes)
             // what SQLite says of the database in a file, read to its end (macdb.dart DbCopy)
             "dbCheck" -> dbCheck(call.arguments as String, result)
-            // car mode switched, and at the app's start (car_screen.dart)
-            "carMode" -> {
-                val was = CarTrip.on(app)
-                CarTrip.mode(app, call.argument<Boolean>("on") == true)
-                if (CarTrip.on(app) && !was) Drawing.car(app)
-                result.success(null)
-            }
-            // the car's own home screen, the app left running behind it
-            "carHome" -> {
-                screen?.startActivity(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-                result.success(null)
-            }
-            // the Recon on a car's USB, there, away for a moment or gone (car_screen.dart)
-            "carCable" -> {
-                main.removeCallbacks(noWord)
-                val name = call.argument<String>("name")
-                val away = call.argument<Boolean>("away") == true
-                CarTrip.cable(app, name, away)
-                LinkService.cable(app, name, away)
-                result.success(null)
-            }
-            // how Flutter draws the app, switched by hand: the app starts anew (Drawing.kt)
-            "simpleDrawing" -> {
-                screen?.let { Drawing.older(it, call.arguments == true) }
-                result.success(null)
-            }
-            // the screen kept awake while the car layout is on view
-            "carAwake" -> {
-                screen?.awake(call.argument<Boolean>("on") == true)
-                result.success(null)
-            }
             // the boards on this device's USB, and whether the app may open each already: nobody is
             // asked (usb_link.dart usbBoardsNow)
             "usbBoards" -> {
                 val usb = app.getSystemService(Context.USB_SERVICE) as? UsbManager
                 result.success(usb?.deviceList?.values?.filter { it.vendorId == 0x303A }?.associate { it.deviceId to usb.hasPermission(it) })
             }
-            // a buzz of [ms] at strength [amp] 1..255 (the hunt's closer = stronger and longer)
+            // a buzz of [ms] at strength [amp] 1..255
             "vibrate" -> {
                 val ms = ((call.argument<Int>("ms") ?: 40)).coerceIn(5, 1000).toLong()
                 val amp = ((call.argument<Int>("amp") ?: 255)).coerceIn(1, 255)

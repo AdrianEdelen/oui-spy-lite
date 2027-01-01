@@ -1,8 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io' show ProcessSignal, exit;
 import 'dart:math' as math;
-import 'dart:ui' show AppExitResponse;
 
 import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/scheduler.dart' show SchedulerBinding, SchedulerPhase;
@@ -16,20 +14,14 @@ import 'data/backend.dart';
 import 'data/ble_io.dart';
 import 'data/ble_link.dart';
 import 'data/blue_modes.dart';
-import 'data/bluez.dart';
 import 'data/dashboard.dart';
 import 'data/desk.dart';
-import 'data/desk_keep.dart';
-import 'data/desk_linux.dart';
 import 'data/drone_log.dart';
 import 'data/firmware.dart' show FwRun;
 import 'data/follow.dart';
 import 'data/hunt_deletes.dart';
-import 'data/linux_location.dart';
 import 'data/local_mesh.dart';
 import 'data/lookup.dart';
-import 'data/mac_serial.dart';
-import 'data/mac_serial_port.dart';
 import 'data/macdb.dart';
 import 'data/model.dart';
 import 'data/recon_gps.dart';
@@ -51,7 +43,6 @@ import 'views/doctor_view.dart';
 import 'views/follow_view.dart' show wireFollow;
 import 'views/lite_settings_view.dart';
 import 'views/map_view.dart';
-import 'views/pin_box.dart';
 import 'views/search_view.dart';
 import 'views/shown.dart';
 import 'views/track_view.dart';
@@ -191,37 +182,24 @@ class App {
   String usbSerial = '';
   Backend? _wiredLink, _wiredBoard;
 
-  /// Board on USB switched off: its port is closed now, not after a pick in flight (on the
-  /// Mac, flashing can open it again at once).
+  /// Board on USB switched off: its port is closed now.
   Future<void> releaseUsb() async {
-    await MacUsb.I?.enable(false);
     await _stopUsb();
     await pick();
   }
 
-  /// The board on USB let go of now: its port is free for a flash, and no port is opened until
-  /// it is taken back. Board on USB stays on.
+  /// The board on USB let go of now so its port is free for a flash.
   Future<void> letGoUsb() async {
-    await MacUsb.I?.letGo();
     await _stopUsb();
   }
 
-  /// The board let go of, taken back: linked again as soon as the search has it.
-  Future<void> takeBackUsb() async {
-    await MacUsb.I?.takeBack();
-  }
+  /// The board let go of, taken back on Android.
+  Future<void> takeBackUsb() async {}
 
-  /// The board on USB to use from now on (its key, '' automatic).
-  Future<void> pickUsb(String key) async {
-    final f = MacUsb.I;
-    if (f == null) return;
-    final was = usb;
-    await f.choose(key);
-    final l = was?.link;
-    if (key.isNotEmpty && l is UsbLink && l.key != key) await _stopUsb(only: was);
-  }
+  /// Desktop-only USB board picker (no-op on Android).
+  Future<void> pickUsb(String key) async {}
 
-  static bool _current(UsbBoard b) => b is! MacBoard || identical(MacUsb.I?.board, b);
+  static bool _current(UsbBoard b) => true;
 
   Future<void> _stopUsb({LocalMesh? only}) async {
     final u = usb;
@@ -262,7 +240,7 @@ class App {
         await _pickDash();
         final boards = await UsbLink.boards(on: s.useUsb);
         final was = usb, wl = was?.link;
-        bool same(UsbBoard d) => wl is UsbLink && (d is MacBoard ? identical(d, wl.board) : d.key == wl.key);
+        bool same(UsbBoard d) => wl is UsbLink && d.key == wl.key;
         if (was != null && wl is UsbLink && boards.isNotEmpty && !boards.any(same)) {
           if (identical(usb, was)) usb = null;
           await _usbUp?.cancel();
@@ -414,23 +392,6 @@ void _aliasFromRecon(String mac, String name) {
 }
 
 AppLifecycleListener? appResume;
-AppLifecycleListener? linuxExit;
-
-void _linuxLetGoAtExit() {
-  linuxExit = AppLifecycleListener(
-    onExitRequested: () async {
-      await BleIo.letGoAll();
-      return AppExitResponse.exit;
-    },
-  );
-  for (final sig in [ProcessSignal.sigterm, ProcessSignal.sigint]) {
-    sig.watch().listen((_) async {
-      await BleIo.letGoAll();
-      exit(0);
-    });
-  }
-}
-
 bool _reconcilingSilence = false;
 
 /// Quick Silence toggle: persists across restarts, mutes all phone notifications/sounds,
@@ -545,7 +506,6 @@ Future<void> main() async {
     sqfliteFfiInit();
     MacDb.factory = databaseFactoryFfi;
   }
-  await LinuxLocation.install();
   SystemChrome.setSystemUIOverlayStyle(const SystemUiOverlayStyle(statusBarColor: Colors.transparent, systemNavigationBarColor: C.bg));
   final s = Settings();
   await s.load();
@@ -572,16 +532,8 @@ Future<void> main() async {
   m.watcher = (d) => Watch.I.match(d, m.targets[d.mac]);
   AlertOut(m, s).start();
   ReconGps.I.start();
-  if (defaultTargetPlatform == TargetPlatform.macOS) MacUsb.I = MacUsb(MacSerialBackend())..onStatus = m.changed;
-  if (defaultTargetPlatform == TargetPlatform.linux) MacUsb.I = MacUsb(LinuxSerialBackend())..onStatus = m.changed;
-  if (defaultTargetPlatform == TargetPlatform.linux) {
-    _linuxLetGoAtExit();
-    final io = BleIo.I;
-    if (io is BluezIo) unawaited(io.releaseHeld(s.bleId));
-  }
   UsbLink.events?.listen((_) => Future.delayed(const Duration(milliseconds: 600), App.I.pick));
   m.addListener(App.I.rewire);
-  if (desktopApp) m.addListener(() => DeskKeep.I.linked((App.I.usb?.link.open ?? false) || (App.I.ble?.link.open ?? false)));
   unawaited(MeshStore.I.load());
   final crash = await lastCrash();
   String? crashNote = crash == null ? null : crashSummary(crash);
@@ -636,7 +588,6 @@ Future<void> main() async {
       if ('${e.value['alias'] ?? ''}'.toLowerCase().contains(w)) e.key,
   ];
   runApp(const OnceSeen(child: OuiSpyApp()));
-  unawaited(DeskLinux.integrate());
   unawaited(App.I.pick());
   App.I.startBleLook();
   if (!desktopApp || App.I.s.useBle) App.I.watchBle();
@@ -754,7 +705,6 @@ class _ShellState extends State<Shell> with SingleTickerProviderStateMixin {
     MacDb.mended.addListener(_mended);
     AppFront.I.addListener(_mended);
     WidgetsBinding.instance.addPostFrameCallback((_) => _mended());
-    if (defaultTargetPlatform == TargetPlatform.linux) _pins = PinBoxes(context, onRefused: _pinRefused);
   }
 
   void _mended() {
@@ -766,17 +716,6 @@ class _ShellState extends State<Shell> with SingleTickerProviderStateMixin {
         ? 'Saved data was damaged and could not be read: starting fresh'
         : 'Saved data was damaged: restored${age > 0 && age < 30 * 86400 ? ' from ${agoText(at)}' : ''}';
     showToast(context, SnackBar(content: Text(text), duration: const Duration(seconds: 6)));
-  }
-
-  PinBoxes? _pins;
-
-  void _pinRefused(BlePinAsk ask) {
-    final s = App.I.s;
-    if (s.useBle && s.bleId.toUpperCase() == ask.id) {
-      s.useBle = false;
-      unawaited(s.save().then((_) => App.I.pick()));
-      App.I.m.toast('Pairing cancelled: Bluetooth is off');
-    }
   }
 
   void _toMap() {
@@ -802,7 +741,6 @@ class _ShellState extends State<Shell> with SingleTickerProviderStateMixin {
     followDrone.removeListener(_toMap);
     showArea.removeListener(_toSavedMap);
     if (desktopApp) HardwareKeyboard.instance.removeHandler(_key);
-    _pins?.dispose();
     super.dispose();
   }
 

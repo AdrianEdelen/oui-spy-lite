@@ -17,7 +17,6 @@ import 'search_view.dart';
 import 'common.dart';
 import 'detect_map.dart';
 import 'shown.dart';
-import 'node_filters_view.dart' show ConnectedPresets;
 
 class WatchView extends StatefulWidget {
   const WatchView({super.key});
@@ -230,7 +229,6 @@ class _WatchViewState extends State<WatchView> with SharedSearch {
           _ => ListView(
           padding: const EdgeInsets.only(bottom: 24),
           children: [
-            const ConnectedPresets(),
             // what is being watched, and the two things to do with it
             if (!car) Panel(
               margin: const EdgeInsets.fromLTRB(16, 10, 16, 4),

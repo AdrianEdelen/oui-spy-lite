@@ -7,13 +7,11 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:geolocator/geolocator.dart';
-import 'package:latlong2/latlong.dart' show LatLng;
 
 import '../data/car_screen.dart' show CarScreen;
 import '../data/desk.dart' show deskBuild, theMachine, thisMachine;
 import '../data/geofence.dart';
 import '../data/gps_keep.dart' show gpsRefused, gpsSettings;
-import '../data/linux_location.dart' show LinuxLocation, allowedHere;
 import '../data/one_question.dart';
 import '../data/rid_facts.dart';
 import '../data/rid_lookup.dart';
@@ -22,11 +20,10 @@ import '../main.dart';
 import '../theme.dart';
 import 'common.dart';
 import 'drones_view.dart' show AddressRow, SourceMark;
-import 'fleet_view.dart';
 import 'map_layers.dart' show HeadingNote, isMine, pickMeIcon, pickNodeIcon;
-import 'node_dets_view.dart';
 import 'map_view.dart' show droneColor;
-import 'place_node_page.dart' show placeNode;
+
+const _nodeHues = [0, 25, 45, 90, 140, 175, 195, 220, 260, 285, 310, 335];
 
 /// The Tab5's pin icons (marks.cpp), drawn with Phosphor.
 const markIcons = <String, IconData>{
@@ -60,7 +57,7 @@ Future<int?> pickHue(BuildContext context, int? current, {String title = 'COLOR'
             spacing: 12,
             runSpacing: 12,
             children: [
-              for (final h in nodeHues)
+              for (final h in _nodeHues)
                 GestureDetector(
                   onTap: () => Navigator.pop(c, h),
                   child: Container(
@@ -249,7 +246,6 @@ Future<bool> _locationOk() async {
   if (!await Geolocator.isLocationServiceEnabled()) return false;
   var p = await Geolocator.checkPermission();
   if (p == LocationPermission.denied) p = await oneQuestion(Geolocator.requestPermission);
-  await LinuxLocation.asked(p);
   return p != LocationPermission.denied && p != LocationPermission.deniedForever;
 }
 
@@ -258,7 +254,8 @@ Future<bool> _locationOk() async {
 /// person has asked for it in the app (linux_location.dart).
 Future<bool> locationAllowed() async {
   if (!await Geolocator.isLocationServiceEnabled()) return false;
-  return allowedHere(await Geolocator.checkPermission());
+  final p = await Geolocator.checkPermission();
+  return p != LocationPermission.denied && p != LocationPermission.deniedForever;
 }
 
 /// A precise fix: the phone's best GPS for up to [wait] (done early once it is within 4 m),
@@ -321,8 +318,6 @@ Future<bool> placeHere(BuildContext context, FleetNode n) async {
     return false;
   }
   await App.I.link.nodeSet(n.id, {'lat': lat, 'lon': lon});
-  // a radar is not done until it faces somewhere: straight on to AIM, where it was just put
-  if (n.isSensor && context.mounted) await placeNode(context, n.id, aim: true, at: LatLng(lat, lon));
   return true;
 }
 
@@ -359,11 +354,6 @@ Future<String?> nodeCard(BuildContext context, FleetNode n, {bool? tracking, boo
                 if (isMine(n)) const HeadingNote(),
               ],
             ),
-          ),
-          // everything it detected (node_dets_view.dart), as its page in Fleet has it
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 12),
-            child: NodeDetsBtn(id: n.id, onTap: () => Navigator.pop(c, 'dets')),
           ),
           const SizedBox(height: 8),
           Padding(
@@ -495,7 +485,7 @@ Future<bool> nodeAction(BuildContext context, FleetNode n, String? a) async {
               spacing: 12,
               runSpacing: 12,
               children: [
-                for (final h in nodeHues)
+                for (final h in _nodeHues)
                   GestureDetector(
                     onTap: () => Navigator.pop(c, h),
                     child: Container(
@@ -535,12 +525,6 @@ Future<bool> nodeAction(BuildContext context, FleetNode n, String? a) async {
       App.I.m.changed();
       await App.I.link.nodeSet(n.id, {'color': h < 0 ? null : h});
       return true;
-    case 'settings':
-      if (context.mounted) await Navigator.of(context).push(MaterialPageRoute(builder: (_) => NodeDetail(id: n.id)));
-      return false;
-    case 'dets':
-      if (context.mounted) await openNodeDets(context, n.id);
-      return false;
   }
   return false;
 }

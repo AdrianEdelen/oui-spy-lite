@@ -18,8 +18,6 @@ import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:path_provider/path_provider.dart' show getLibraryDirectory;
 
 import 'car_screen.dart' show CarScreen;
-import 'desk.dart' show deskBuild;
-import 'desk_audio.dart';
 import 'model.dart';
 import 'settings.dart';
 import 'tones.dart';
@@ -158,7 +156,6 @@ class Sounds {
   /// of the notification left in the shade, or null when none was (a sound alone clears itself).
   /// [badge]: the number an iPhone puts on the app's icon with it (an alert's: alerts.dart).
   Future<int?> out({Sfx? sound, Sfx? kind, required String title, required String body, required bool notify, int? badge}) async {
-    if (deskBuild) return _deskOut(sound: sound, title: title, body: body, notify: notify);
     final e = sound ?? kind;
     if (!ready || _n == null || (sound == null && !notify) || !await _enabled()) {
       if (s.vibrate) _haptic(e);
@@ -238,29 +235,6 @@ class Sounds {
     }
   }
 
-  /// A desktop: the tone played here (as loud as the phone's at the same volume), the
-  /// notification posted silent, and only when [notify] (a sound alone posts nothing). No buzz:
-  /// a computer has nothing to vibrate. Answers the notification's id, as [out].
-  Future<int?> _deskOut({Sfx? sound, required String title, required String body, required bool notify}) async {
-    if (sound != null) unawaited(DeskAudio.I.play(sound, vol));
-    if (!notify || !ready || _n == null) return null;
-    final id = _id++ % 1000 + 2000;
-    try {
-      await _n!.show(
-        id: id,
-        title: title,
-        body: body,
-        notificationDetails: const NotificationDetails(
-          macOS: DarwinNotificationDetails(presentAlert: true, presentBanner: true, presentList: true, presentSound: false),
-          linux: LinuxNotificationDetails(suppressSound: true, category: LinuxNotificationCategory.device),
-        ),
-      );
-      return id;
-    } catch (_) {
-      return null;
-    }
-  }
-
   bool? _enabledCache;
   DateTime _enabledAt = DateTime(0);
   Future<bool> _enabled() async {
@@ -294,10 +268,6 @@ class Sounds {
     final t = timeNow();
     if (t.difference(_lastTick).inMilliseconds < 120) return;
     _lastTick = t;
-    if (deskBuild) {
-      unawaited(DeskAudio.I.beep(vol));
-      return;
-    }
     SystemSound.play(SystemSoundType.click);
   }
 }

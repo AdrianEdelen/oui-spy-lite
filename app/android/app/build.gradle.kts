@@ -54,16 +54,11 @@ android {
         }
     }
 
-    // Android Auto: the whole app on the car's own screen (AutoWhole.kt), or with OUISPY_CAR_LISTS=1 the map behind Google's
-    // own lists, the form a store's review could let through
-    val carLists = System.getenv("OUISPY_CAR_LISTS") == "1"
     defaultConfig.manifestPlaceholders["appLabel"] = when {
         isExperimental -> "OUI-SPY Lite Experimental"
         isRc -> "OUI-SPY Lite RC"
         else -> "OUI-SPY Lite"
     }
-    defaultConfig.manifestPlaceholders["carCategory"] = if (carLists) "POI" else "NAVIGATION"
-    defaultConfig.manifestPlaceholders["carWhole"] = "${!carLists}"
 
     if (isExperimental) {
         if (file("src/experimental/AndroidManifest.xml").exists()) {
@@ -132,6 +127,4 @@ dependencies {
     coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")
     // RxJava's global error handler (OuiSpyApp.kt): the Bluetooth plugin's RxJava 2, the same release line
     implementation("io.reactivex.rxjava2:rxjava:2.2.21")
-    // Google's library for an app on a car's screen through Android Auto (AutoService.kt)
-    implementation("androidx.car.app:app:1.7.0")
 }

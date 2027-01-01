@@ -17,7 +17,6 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../data/blue_modes.dart' show Board;
 import '../data/desk.dart' show theMachine, thisMachine;
-import '../data/linux_location.dart';
 import '../data/model.dart';
 import '../data/recon_ctl.dart' show ReconCtl, hdgFreshS;
 import '../data/tri.dart';
@@ -1234,10 +1233,6 @@ Future<bool> askLocation(BuildContext context) async {
       App.I.m.toast('location is off on $thisMachine: turn it on to see yourself on the map');
       return false;
     }
-    if (await LinuxLocation.whyNone() case final why?) {
-      App.I.m.toast(why);
-      return false;
-    }
     var p = await Geolocator.checkPermission();
     if (p == LocationPermission.deniedForever) {
       App.I.m.toast("location isn't allowed for this app: allow it in $theMachine's settings");
@@ -1255,8 +1250,7 @@ Future<bool> askLocation(BuildContext context) async {
       if (!ok) return false;
       p = await Geolocator.requestPermission();
     }
-    await LinuxLocation.asked(p);
-    return allowedHere(p);
+    return p != LocationPermission.denied && p != LocationPermission.deniedForever;
   } catch (_) {
     return false;
   }

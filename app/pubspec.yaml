@@ -31,9 +31,6 @@ dependencies:
   flutter:
     sdk: flutter
 
-  # The following adds the Cupertino Icons font to your application.
-  # Use with the CupertinoIcons class for iOS style icons.
-  cupertino_icons: ^1.0.8
   socket_io_client: ^3.1.6
   http: ^1.6.0
   shared_preferences: ^2.5.6
@@ -51,22 +48,9 @@ dependencies:
   flutter_secure_storage: ^11.2.0
   url_launcher: ^6.3.3
   sqflite: ^2.4.2+1
-  ffi: ^2.1.4 # the Mac's and Linux's USB serial port (lib/data/mac_serial_port.dart)
-  pluto_usb:
-    path: native/pluto_usb
-  opus_codec: # TALK's voice: Xiph's Opus, built from its source (native/opus_codec)
-    path: native/opus_codec
-  # Linux: the app's database through package:sqlite3 (sqflite has no Linux plugin), and its
-  # location through GeoClue2 (geolocator has no Linux implementation of its own)
+  ffi: ^2.1.4 # native FFI utilities
+  # Tests run the database on sqflite_common_ffi (package:sqlite3).
   sqflite_common_ffi: ^2.4.0+3
-  geolocator_linux: ^0.2.6
-  # Linux: GeoClue spoken to with the app's own id (lib/data/linux_location.dart), the rest as
-  # geolocator_linux has it
-  geoclue: ^0.1.1
-  geolocator_platform_interface: ^4.4.1
-  # Linux: Bluetooth through BlueZ on the system D-Bus (lib/data/bluez.dart); flutter_reactive_ble
-  # has no Linux side
-  dbus: ^0.7.15
   # signed updates (lib/data/release_manifest.dart): Ed25519 in pure Dart, the same on every
   # platform, and sha256 for the files a release names
   cryptography: ^2.9.0
@@ -124,10 +108,6 @@ flutter:
 
   assets:
     - assets/art/fpv.png
-    - assets/art/fpv-halo.png
-    - assets/art/fpv-detail.png
-    - assets/art/handheld-radio.png
-    - assets/art/eye.png
     - assets/art/marker-hawk.png
     - assets/art/marker-skull.png
     - assets/art/marker-quad.png
@@ -140,31 +120,17 @@ flutter:
     - assets/art/car.png
     - assets/art/car-room.png
     - assets/art/marker-bear.png
-    - assets/art/marker-crow.png
     - assets/art/marker-mavic.png
     - assets/art/marker-car.png
     - assets/art/marker-bigfoot.png
     - assets/art/marker-owl.png
     - assets/art/gamepad.png
-    - assets/art/marker-hawk-halo.png
-    - assets/art/marker-skull-halo.png
-    - assets/art/marker-quad-halo.png
-    - assets/art/marker-spider-halo.png
-    - assets/art/marker-marmot-halo.png
-    - assets/art/marker-raccoon-halo.png
-    - assets/art/marker-squirrel-halo.png
-    - assets/art/marker-jar-halo.png
-    - assets/art/marker-bear-halo.png
-    - assets/art/marker-mavic-halo.png
-    - assets/art/marker-car-halo.png
-    - assets/art/marker-bigfoot-halo.png
     - assets/lookup.ldb
     - assets/library.json
     - assets/apex.json
     - assets/apex-LICENSE.txt
     - assets/mnc-LICENSE.txt
     - assets/firmware/
-    - assets/sound/
 
   fonts:
     - family: OuiIcons

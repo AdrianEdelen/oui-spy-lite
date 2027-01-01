@@ -11,7 +11,6 @@ import 'package:geolocator/geolocator.dart';
 
 import 'desk.dart' show thisMachine;
 import 'gps_keep.dart';
-import 'linux_location.dart';
 import '../main.dart';
 import '../views/map_edit.dart' show locationOk;
 import '../views/map_glide.dart' show fixMotion, liveLocation;
@@ -96,11 +95,9 @@ class ReconGps extends ChangeNotifier {
     } catch (_) {
       ok = false;
     }
-    // Linux with no GeoClue: nothing would ever come; said in words, not a fix waited for
-    final none = ok ? await LinuxLocation.whyNone() : null;
     _starting = false;
-    if (!ok || none != null) {
-      info = none ?? 'location is off or not allowed on $thisMachine';
+    if (!ok) {
+      info = 'location is off or not allowed on $thisMachine';
       notifyListeners();
       return;
     }

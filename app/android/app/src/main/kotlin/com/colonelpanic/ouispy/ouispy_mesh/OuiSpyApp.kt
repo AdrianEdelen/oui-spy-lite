@@ -34,7 +34,6 @@ class OuiSpyApp : Application() {
                 val sw = StringWriter()
                 e.printStackTrace(PrintWriter(sw))
                 File(filesDir, CRASH_FILE).writeText("${System.currentTimeMillis()} thread ${t.name}\n$sw")
-                Drawing.notIt()
             } catch (_: Throwable) {
             }
             android?.uncaughtException(t, e)

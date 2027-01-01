@@ -28,11 +28,9 @@ import 'wd_flag.dart' show wdFlag;
 import '../main.dart';
 import '../theme.dart';
 import 'det_menu.dart';
-import 'fpv_detail.dart' show fpvKeyChannel, openFpv;
 import 'lite_device_view.dart';
 import 'drones_view.dart' show DroneDetail;
 import 'hunt_stop.dart';
-import 'mesh_sensor_page.dart' show openMeshSensor;
 import '../data/desk.dart' show thisMachine;
 
 String ago(double ts) {
@@ -73,10 +71,6 @@ String dur(num s) {
 /// (mesh_sensor_page.dart): a person has no radio, and the device page is all radio.
 void openDevice(BuildContext context, String mac, {bool drone = false}) {
   final k = mac.toUpperCase();
-  final fpv = fpvKeyChannel(k);
-  if (fpv >= 0) return openFpv(context, fpv);
-  final sensor = senseNodeOf(k);
-  if (sensor != null) return openMeshSensor(context, sensor);
   Navigator.of(context).push(MaterialPageRoute(builder: (_) => drone || knownDrone(k) ? DroneDetail(mac: k) : LiteDeviceView(mac: k)));
 }
 
@@ -277,10 +271,7 @@ class DetRow extends StatelessWidget {
     final group = m.groupOf[d.mac] ?? d.group;
     // a wardrive's detection (a flagged device) goes off the detections; an FPV detection (one
     // a channel) takes every find on its channel; a node's catch, a drone, every detection of it
-    final fpv = fpvKeyChannel(d.mac);
-    void menu() => fpv >= 0
-        ? fpvDetMenu(context, FpvDet(ts: d.ts, mhz: fpvMhz[fpv], channel: fpv, level: (d.rssi ?? 0) / 100), channel: true, deleted: onDeleted)
-        : d.source == 'wardrive'
+    void menu() => d.source == 'wardrive'
         ? wardriveDetMenu(context, d.mac, title: label, deleted: onDeleted)
         : deviceDetMenu(context, d.mac, title: label, drone: isDrone(d), deleted: onDeleted);
     return InkWell(
