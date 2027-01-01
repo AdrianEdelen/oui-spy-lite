@@ -123,6 +123,7 @@ class LiteFirmwareView extends StatefulWidget {
 class _LiteFirmwareViewState extends State<LiteFirmwareView> {
   int _source = 0; // 0 GitHub Release, 1 Bundled, 2 Local file
   String _repo = liteDefaultRepo;
+  FwChannel _channel = defaultFwChannel;
   RepoFwRelease? _latest;
   bool _checking = false;
   bool _downloading = false;
@@ -163,6 +164,7 @@ class _LiteFirmwareViewState extends State<LiteFirmwareView> {
       }
     }
     final repo = await RepoFwService.I.getRepo();
+    final ch = await RepoFwService.I.getChannel();
     final cached = await RepoFwService.I.loadCached();
     final bMap = await fwBundled();
     FwImage? bImg;
@@ -177,6 +179,7 @@ class _LiteFirmwareViewState extends State<LiteFirmwareView> {
     if (!mounted) return;
     setState(() {
       _repo = repo;
+      _channel = ch;
       _cachedImg = cached?.img;
       _cachedMeta = cached?.meta ?? const {};
       _bundledImg = bImg;
@@ -185,6 +188,17 @@ class _LiteFirmwareViewState extends State<LiteFirmwareView> {
       if (_cachedImg == null && _bundledImg != null) {
         _source = 1;
       }
+    });
+  }
+
+  Future<void> _setChannel(FwChannel ch) async {
+    if (ch == _channel) return;
+    await RepoFwService.I.setChannel(ch);
+    if (!mounted) return;
+    setState(() {
+      _channel = ch;
+      _latest = null;
+      _repoErr = '';
     });
   }
 
@@ -207,12 +221,12 @@ class _LiteFirmwareViewState extends State<LiteFirmwareView> {
     });
     try {
       final repo = await RepoFwService.I.getRepo();
-      final rel = await RepoFwService.I.checkLatest();
+      final rel = await RepoFwService.I.checkLatest(channel: _channel);
       if (!mounted) return;
       setState(() {
         _repo = repo;
         _latest = rel;
-        if (rel == null) _repoErr = 'No firmware release found in $repo.';
+        if (rel == null) _repoErr = 'No ${_channel.label.toLowerCase()} firmware release found in $repo.';
       });
     } catch (e) {
       if (!mounted) return;
@@ -296,7 +310,9 @@ class _LiteFirmwareViewState extends State<LiteFirmwareView> {
   };
 
   String get _selectedLabel => switch (_source) {
-    0 => _cachedMeta['tag'] != null ? '${_cachedMeta['tag']} (GitHub)' : 'GitHub Release',
+    0 => _cachedMeta['tag'] != null
+        ? '${RepoFwService.formatCachedTag(_cachedMeta)} (GitHub)'
+        : 'GitHub Release',
     1 => 'Bundled Lite FW',
     _ => _localImg?.name ?? 'Local file',
   };
@@ -452,7 +468,22 @@ class _LiteFirmwareViewState extends State<LiteFirmwareView> {
                             ),
                           ],
                         ),
-                        const SizedBox(height: 6),
+                        const SizedBox(height: 8),
+                        Seg<FwChannel>(
+                          value: _channel,
+                          off: _checking || _downloading
+                              ? const {FwChannel.stable, FwChannel.nightly}
+                              : const {},
+                          onChanged: (ch) {
+                            if (_checking || _downloading) return;
+                            unawaited(_setChannel(ch));
+                          },
+                          items: const [
+                            (FwChannel.stable, 'Stable'),
+                            (FwChannel.nightly, 'Nightly'),
+                          ],
+                        ),
+                        const SizedBox(height: 8),
                         Btn(
                           _checking ? 'Checking...' : 'Check GitHub',
                           icon: Ph.arrowsClockwise,
@@ -487,12 +518,17 @@ class _LiteFirmwareViewState extends State<LiteFirmwareView> {
                                   style: const TextStyle(fontFamily: sans, fontSize: 14, fontWeight: FontWeight.w600, color: C.text),
                                 ),
                               ),
+                              if (_latest!.isPrerelease || _latest!.channel == 'nightly') ...[
+                                Tag('Nightly', color: C.amber),
+                                if (latestMatchesCache) const SizedBox(width: 6),
+                              ],
                               if (latestMatchesCache) Tag('Ready offline', color: C.green),
                             ],
                           ),
                           const SizedBox(height: 2),
                           Text(
                             [
+                              if (_latest!.commit.isNotEmpty) _latest!.commit,
                               if (_latest!.build.isNotEmpty) _latest!.build,
                               if (_latest!.size != null) '${(_latest!.size! / 1024).round()} KB',
                               'sha256 ${_latest!.sha256.substring(0, 12)}',
@@ -543,7 +579,12 @@ class _LiteFirmwareViewState extends State<LiteFirmwareView> {
                 child: switch (_source) {
                   0 => _cachedImg == null
                       ? const Text('No GitHub release downloaded yet. Tap Check GitHub above, or switch to Bundled.', style: T.meta)
-                      : _imgSummary('${_cachedMeta['tag'] ?? 'GitHub Release'}', _cachedImg!),
+                      : _imgSummary(
+                          RepoFwService.formatCachedTag(_cachedMeta).isNotEmpty
+                              ? RepoFwService.formatCachedTag(_cachedMeta)
+                              : 'GitHub Release',
+                          _cachedImg!,
+                        ),
                   1 => _bundledImg == null
                       ? Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
