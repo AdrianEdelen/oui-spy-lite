@@ -129,7 +129,7 @@ def main() -> int:
     ap.add_argument(
         "--channel",
         default="",
-        help="Optional release channel (e.g. stable or nightly)",
+        help="Optional release channel (e.g. stable or experimental)",
     )
     ap.add_argument(
         "--commit",

@@ -94,8 +94,11 @@ To sign CI APKs consistently so future releases upgrade in place without uninsta
 
 Without those secrets, CI falls back to debug signing.
 
-### Release Channels (`main` vs `nightly`)
-- **`main` (Stable):** Tagged `v*` releases publish `OUI-SPY Lite` (`com.ouispy.lite`) and mark the GitHub Release as **Latest**.
-- **`nightly` (Exploratory pre-release):** Branched off `main` for trying pending or exploratory features before graduating them back to `main`. `.github/workflows/nightly.yml` triggers only on pushes to `nightly` (ignoring pure doc edits) or manual dispatch, skips builds when the commit SHA already matches the `nightly` tag, and updates a single rolling **Pre-release** (`nightly`) without affecting **Latest**.
-- **Side-by-side Android installs:** Nightly APKs build with `APP_CHANNEL=nightly` as **`OUI-SPY Lite Nightly`** (`com.ouispy.lite.nightly`) with a monotonic timestamp `versionCode`, so Stable and Nightly install side by side with separate app data.
-- **In-app firmware switching:** Both Stable and Nightly builds expose **Stable / Nightly** channel switching inside **Settings → OUI-SPY Board → OUI-SPY Lite Firmware** to fetch and flash either channel's firmware cleanly.
+### Release Channels (Stable vs Experimental)
+- **Single branch (`main`):** Both Stable and Experimental build from `main` using zero-cost compile-time flags — no separate long-lived branch or syncing required.
+  - Flutter app flags live in [`app/lib/data/exp_flags.dart`](app/lib/data/exp_flags.dart) (`ExpFlags` / `isExperimentalBuild`, tree-shaken out of Stable APKs).
+  - ESP32-S3 firmware flags live in [`firmware/lib/oui_mesh/src/ouispy_exp.h`](firmware/lib/oui_mesh/src/ouispy_exp.h) (`OUISPY_EXPERIMENTAL` / `OUISPY_EXP_*`, stripped by the preprocessor in `[env:ouispy]` and enabled in `[env:ouispy_experimental]`).
+- **Stable (`v*` tags):** Publishes `OUI-SPY Lite` (`com.ouispy.lite`) and `[env:ouispy]` firmware as the **Latest** GitHub Release with experimental flags disabled.
+- **Experimental (rolling pre-release):** `.github/workflows/experimental.yml` runs on pushes to `main` (ignoring pure doc edits) or manual `workflow_dispatch` (including from PR branches), skips unchanged commits, builds with `APP_CHANNEL=experimental` and `-DOUISPY_EXPERIMENTAL=1`, and updates a single rolling **Pre-release** (`experimental`) without affecting **Latest**.
+- **Side-by-side Android installs:** Experimental APKs install as **`OUI-SPY Lite Experimental`** (`com.ouispy.lite.experimental`) with a monotonic timestamp `versionCode`, keeping Stable app data separate.
+- **In-app firmware switching:** Both Stable and Experimental builds expose **Stable / Experimental** switching inside **Settings → OUI-SPY Board → OUI-SPY Lite Firmware**.

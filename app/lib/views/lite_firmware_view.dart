@@ -472,7 +472,7 @@ class _LiteFirmwareViewState extends State<LiteFirmwareView> {
                         Seg<FwChannel>(
                           value: _channel,
                           off: _checking || _downloading
-                              ? const {FwChannel.stable, FwChannel.nightly}
+                              ? const {FwChannel.stable, FwChannel.experimental}
                               : const {},
                           onChanged: (ch) {
                             if (_checking || _downloading) return;
@@ -480,7 +480,7 @@ class _LiteFirmwareViewState extends State<LiteFirmwareView> {
                           },
                           items: const [
                             (FwChannel.stable, 'Stable'),
-                            (FwChannel.nightly, 'Nightly'),
+                            (FwChannel.experimental, 'Experimental'),
                           ],
                         ),
                         const SizedBox(height: 8),
@@ -518,8 +518,8 @@ class _LiteFirmwareViewState extends State<LiteFirmwareView> {
                                   style: const TextStyle(fontFamily: sans, fontSize: 14, fontWeight: FontWeight.w600, color: C.text),
                                 ),
                               ),
-                              if (_latest!.isPrerelease || _latest!.channel == 'nightly') ...[
-                                Tag('Nightly', color: C.amber),
+                              if (_latest!.isPrerelease || _latest!.channel == 'experimental') ...[
+                                Tag('Experimental', color: C.amber),
                                 if (latestMatchesCache) const SizedBox(width: 6),
                               ],
                               if (latestMatchesCache) Tag('Ready offline', color: C.green),

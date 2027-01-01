@@ -20,6 +20,9 @@
 #include "soc/gpio_struct.h"
 #include "soc/ledc_periph.h"
 
+#include "ouispy_exp.h"
+static_assert(OUISPY_EXPERIMENTAL == 0 || OUISPY_EXPERIMENTAL == 1, "OUISPY_EXPERIMENTAL must be 0 or 1");
+
 /* Minimal globals required by buzz_stub headers */
 BuzzNvs g_nvs;
 gpio_dev_t GPIO = {};
