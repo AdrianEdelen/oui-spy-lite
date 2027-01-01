@@ -7,12 +7,14 @@ void main() {
     expect(ExpFlags.fastUsbFlash, isExperimentalBuild);
     expect(ExpFlags.customAlertTones, isExperimentalBuild);
     expect(ExpFlags.inAppUpdater, isExperimentalBuild);
+    expect(ExpFlags.hideHeaderAlertsBell, isExperimentalBuild);
 
     if (!isExperimentalBuild) {
       expect(ExpFlags.enabled, isFalse);
       expect(ExpFlags.fastUsbFlash, isFalse);
       expect(ExpFlags.customAlertTones, isFalse);
       expect(ExpFlags.inAppUpdater, isFalse);
+      expect(ExpFlags.hideHeaderAlertsBell, isFalse);
     }
 
     // RC builds must always pass APP_CHANNEL=stable so experimental flags remain off.
@@ -22,6 +24,7 @@ void main() {
       expect(ExpFlags.fastUsbFlash, isFalse);
       expect(ExpFlags.customAlertTones, isFalse);
       expect(ExpFlags.inAppUpdater, isFalse);
+      expect(ExpFlags.hideHeaderAlertsBell, isFalse);
     }
   });
 }

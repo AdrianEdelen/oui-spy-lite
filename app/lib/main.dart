@@ -1150,31 +1150,32 @@ class _ReconFrameState extends State<ReconFrame> {
                           icon: const Icon(Ph.speakerHigh, size: 20, color: C.soft),
                           onPressed: () => unawaited(setQuickSilence(true)),
                         ),
-                      Stack(
-                        clipBehavior: Clip.none,
-                        children: [
-                          IconButton(
-                            tooltip: 'Alerts',
-                            icon: Icon(m.alertsUnacked > 0 ? PhF.bellRinging : Ph.bell, size: 20, color: m.alertsUnacked > 0 ? C.amber : C.soft),
-                            onPressed: () => openAlerts(context),
-                          ),
-                          if (m.alertsUnacked > 0)
-                            Positioned(
-                              right: 6,
-                              top: 6,
-                              child: IgnorePointer(
-                                child: Container(
-                                  padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
-                                  decoration: BoxDecoration(color: C.red, borderRadius: BorderRadius.circular(3)),
-                                  child: Text(
-                                    m.alertsUnacked > 99 ? '99+' : '${m.alertsUnacked}',
-                                    style: const TextStyle(fontFamily: mono, color: C.bg, fontSize: 9.5, fontWeight: FontWeight.w700),
+                      if (!ExpFlags.hideHeaderAlertsBell)
+                        Stack(
+                          clipBehavior: Clip.none,
+                          children: [
+                            IconButton(
+                              tooltip: 'Alerts',
+                              icon: Icon(m.alertsUnacked > 0 ? PhF.bellRinging : Ph.bell, size: 20, color: m.alertsUnacked > 0 ? C.amber : C.soft),
+                              onPressed: () => openAlerts(context),
+                            ),
+                            if (m.alertsUnacked > 0)
+                              Positioned(
+                                right: 6,
+                                top: 6,
+                                child: IgnorePointer(
+                                  child: Container(
+                                    padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
+                                    decoration: BoxDecoration(color: C.red, borderRadius: BorderRadius.circular(3)),
+                                    child: Text(
+                                      m.alertsUnacked > 99 ? '99+' : '${m.alertsUnacked}',
+                                      style: const TextStyle(fontFamily: mono, color: C.bg, fontSize: 9.5, fontWeight: FontWeight.w700),
+                                    ),
                                   ),
                                 ),
                               ),
-                            ),
-                        ],
-                      ),
+                          ],
+                        ), // ExpFlags.hideHeaderAlertsBell
                     ],
                   ],
                 ),
@@ -1719,16 +1720,18 @@ class _SideRail extends StatelessWidget {
                   ),
                 ),
               ),
-              Container(height: 1, margin: const EdgeInsets.symmetric(horizontal: 14), color: C.line),
-              _railCell(
-                label: 'Alerts',
-                lit: false,
-                tip: 'Alerts',
-                onTap: () => openAlerts(context),
-                badge: m.alertsUnacked > 0 ? _Badge(m.alertsUnacked, C.hot) : null,
-                icon: (c) => Icon(m.alertsUnacked > 0 ? PhF.bellRinging : Ph.bell, size: _railIcon, color: m.alertsUnacked > 0 ? C.hot : c),
-              ),
-              const SizedBox(height: 6),
+              if (!ExpFlags.hideHeaderAlertsBell) ...[
+                Container(height: 1, margin: const EdgeInsets.symmetric(horizontal: 14), color: C.line),
+                _railCell(
+                  label: 'Alerts',
+                  lit: false,
+                  tip: 'Alerts',
+                  onTap: () => openAlerts(context),
+                  badge: m.alertsUnacked > 0 ? _Badge(m.alertsUnacked, C.hot) : null,
+                  icon: (c) => Icon(m.alertsUnacked > 0 ? PhF.bellRinging : Ph.bell, size: _railIcon, color: m.alertsUnacked > 0 ? C.hot : c),
+                ),
+                const SizedBox(height: 6),
+              ],
             ],
           ),
         ),
