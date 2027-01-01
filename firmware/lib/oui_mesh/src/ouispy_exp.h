@@ -26,3 +26,13 @@
 #ifndef OUISPY_EXP_FAST_USB_FLASH
 #define OUISPY_EXP_FAST_USB_FLASH OUISPY_EXPERIMENTAL
 #endif
+
+/* Wave 1: strip unused Recon services (chat/mlkem, talk, skey, mcp, capture, fox_*, rid_faa). */
+#ifndef OUISPY_EXP_PRUNE_SERVICES
+#define OUISPY_EXP_PRUNE_SERVICES OUISPY_EXPERIMENTAL
+#endif
+
+/* Wave 2: build Detector mode only (drop foxhunter, flock-wifi, pcap, skyspy, blesniff, axeoff, meshnode). */
+#ifndef OUISPY_EXP_DETECTOR_ONLY
+#define OUISPY_EXP_DETECTOR_ONLY OUISPY_EXPERIMENTAL
+#endif

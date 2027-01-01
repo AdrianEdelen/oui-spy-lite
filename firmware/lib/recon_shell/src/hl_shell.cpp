@@ -27,22 +27,28 @@
 #include <soc/ledc_periph.h>
 #include <stdlib.h>
 
+#include "ouispy_exp.h"
+#if !OUISPY_EXP_PRUNE_SERVICES
 #include "fox_probe.h"
 #include "fox_track.h"
+#endif
 #include "mode_ctl.h"
 #include "mode_iface.h"
 #include "rb_ble.h"
+#if !OUISPY_EXP_PRUNE_SERVICES
 #include "rb_capture.h"
+#endif
 #include "rb_crash.h"
 #include "rb_dash.h"
 #include "rb_buzz.h"
 #include "rb_led.h"    /* the LED switch: the board's LED */
-#include "ouispy_exp.h"
 #include "mesh_ota.h"
 #include "rb_mesh.h"
 #include "rb_scan.h"
 #include "shell.h"
+#if !OUISPY_EXP_PRUNE_SERVICES
 #include "skey_link.h"
+#endif
 
 void hl_sniff_tick(void);     /* hl_sniff.cpp: the board's own 2.4 GHz Wi-Fi for the wardriver and the capture */
 void hl_sniff_status(void);   /* `wifisniff` */
@@ -372,6 +378,15 @@ void blue_begin(void)
     int idx = -1;
     for (int i = 0; i < ModeManager::count(); ++i)
         if (id == ModeManager::at(i).id) idx = i;
+#if OUISPY_EXP_DETECTOR_ONLY
+    if (id.length() > 0 && idx < 0) {
+        for (int i = 0; i < ModeManager::count(); ++i)
+            if (!strcmp(ModeManager::at(i).id, "detector")) idx = i;
+        if (idx >= 0)
+            Serial.printf("[OUI-SPY] saved mode '%s' unavailable in this build; defaulting to 'detector'\n",
+                          id.c_str());
+    }
+#endif
     esp_reset_reason_t why = esp_reset_reason();
     if (idx >= 0 && crashed(why)) {
         Serial.printf("[OUI-SPY] the last session ended in a crash (reset reason %d): no mode started (last was '%s')\n",
@@ -437,12 +452,16 @@ bool blue_switch_live(const char *id)
 /* The verbs app_live.cpp's recon_console answers on the Recon that mean something here (alias,
  * dash list, MCP, the crash record, FAA records, talk), and this board's own: blescan (the share of
  * the radio a scan gets while a phone is linked). rb_mesh.cpp asks this first, before its own verbs. */
+#if !OUISPY_EXP_PRUNE_SERVICES
 extern bool rb_mcp_console(const String &verb, const String &rest);
+#endif
 extern bool rb_crash_console(const String &verb, const String &rest);
+#if !OUISPY_EXP_PRUNE_SERVICES
 extern bool faa_console(const String &verb, const String &rest);
 extern bool talk_console(const String &verb, const String &rest);   /* talk.cpp: TALK, listening (no microphone here) */
 extern bool chat_console(const String &verb, const String &rest);   /* chat.cpp: CHAT, encrypted text over the mesh */
 extern bool skey_console(const String &verb, const String &rest);   /* skey_link.cpp: the fleet key by sound (giving) */
+#endif
 extern bool md_console(const String &verb, const String &rest) __attribute__((weak));   /* md_bridge.cpp: the mesh detect */
 extern void md_tick(void) __attribute__((weak));
 
@@ -496,13 +515,21 @@ bool recon_console(const String &verb, const String &rest)
         hl_sniff_status();
         return true;
     }
+#if !OUISPY_EXP_PRUNE_SERVICES
     if (rb_mcp_console(verb, rest)) return true;
+#endif
     if (rb_crash_console(verb, rest)) return true;
+#if !OUISPY_EXP_PRUNE_SERVICES
     if (talk_console(verb, rest)) return true;
     if (chat_console(verb, rest)) return true;
     if (skey_console(verb, rest)) return true;
+#endif
     if (md_console && md_console(verb, rest)) return true;
+#if !OUISPY_EXP_PRUNE_SERVICES
     return faa_console(verb, rest);
+#else
+    return false;
+#endif
 }
 
 /* ------------------------------------------------------------- service */
@@ -519,18 +546,24 @@ void shell_service_tick(void)
 #endif
     rb_crash_phase("service: mesh");
     rbmesh_tick();
+#if !OUISPY_EXP_PRUNE_SERVICES
     rb_crash_phase("service: capture");
     rb_cap_tick();
+#endif
     rb_crash_phase("service: mode files");
     modectl_tick();
+#if !OUISPY_EXP_PRUNE_SERVICES
     rb_crash_phase("service: fox probe");
     fox_probe_service();         /* a probe hunt's name as Foxhunter has it (fox_probe.cpp) */
     rb_crash_phase("service: fox track");
     fox_track_service();         /* the hunt's signal where it was heard, a point a second (fox_track.cpp) */
+#endif
     rb_crash_phase("service: wifi sniff");
     hl_sniff_tick();             /* the board's own Wi-Fi: a probe hunt's requests among what it hears */
+#if !OUISPY_EXP_PRUNE_SERVICES
     rb_crash_phase("service: sound key");
     skl_tick();                  /* the fleet key by sound: BOOT held 2 s gives it, its press sends it (skey_link.cpp) */
+#endif
     if (md_tick) {
         rb_crash_phase("service: mesh detect");
         md_tick();               /* the mesh detect's Meshtastic link (md_bridge.cpp) */

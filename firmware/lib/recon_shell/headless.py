@@ -20,16 +20,30 @@ def _defined(name):
     return False
 
 
+def _flag_on(name, default=False):
+    for d in env.get("CPPDEFINES", []):
+        if d == name:
+            return True
+        if isinstance(d, (list, tuple)) and d and d[0] == name:
+            if len(d) < 2:
+                return True
+            return str(d[1]).strip() not in ("0", "", "false", "False")
+    return default
+
+
 if _defined("BOARD_OUISPY_XIAO"):
-    env.Replace(
-        SRC_FILTER=[
-            "-<*>",
-            "+<hl_shell.cpp>",
-            "+<hl_sniff.cpp>",
-            "+<mode_ctl.cpp>",
+    prune_services = _flag_on("OUISPY_EXP_PRUNE_SERVICES", _flag_on("OUISPY_EXPERIMENTAL", False))
+    src_filter = [
+        "-<*>",
+        "+<hl_shell.cpp>",
+        "+<hl_sniff.cpp>",
+        "+<mode_ctl.cpp>",
+        "+<rb_crash.cpp>",
+    ]
+    if not prune_services:
+        src_filter += [
             "+<cap_del.c>",
             "+<rb_capture.cpp>",
-            "+<rb_crash.cpp>",
             "+<rb_mcp.cpp>",
             "+<mcp_grants.c>",
             "+<rid_faa.cpp>",
@@ -48,6 +62,7 @@ if _defined("BOARD_OUISPY_XIAO"):
             "+<skey_proto.c>",
             "+<skey_modem.c>",
         ]
-        # the mesh detect (meshbridge/platformio.ini): the OUI SPY build plus its Meshtastic link
-        + (["+<md_bridge.cpp>"] if _defined("RB_MESH_BRIDGE") else [])
-    )
+    # the mesh detect (meshbridge/platformio.ini): the OUI SPY build plus its Meshtastic link
+    if _defined("RB_MESH_BRIDGE"):
+        src_filter.append("+<md_bridge.cpp>")
+    env.Replace(SRC_FILTER=src_filter)
