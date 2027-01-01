@@ -25,18 +25,24 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
 
+    val appChannel = (System.getenv("APP_CHANNEL") ?: (project.findProperty("appChannel") as String?) ?: "stable").trim().lowercase()
+    val isNightly = appChannel == "nightly"
+    val nightlyVersionCode = System.getenv("NIGHTLY_VERSION_CODE")?.toIntOrNull()
+    val nightlyVersionName = System.getenv("NIGHTLY_VERSION_NAME")?.trim()?.takeIf { it.isNotEmpty() }
+
     defaultConfig {
-        applicationId = "com.ouispy.lite"
+        applicationId = if (isNightly) "com.ouispy.lite.nightly" else "com.ouispy.lite"
         // Android 9 and newer
         minSdk = 28
         targetSdk = 35
-        versionCode = 30
-        versionName = "0.3.0"
+        versionCode = if (isNightly && nightlyVersionCode != null) nightlyVersionCode else 30
+        versionName = if (isNightly && nightlyVersionName != null) nightlyVersionName else "0.3.0"
     }
 
     // Android Auto: the whole app on the car's own screen (AutoWhole.kt), or with OUISPY_CAR_LISTS=1 the map behind Google's
     // own lists, the form a store's review could let through
     val carLists = System.getenv("OUISPY_CAR_LISTS") == "1"
+    defaultConfig.manifestPlaceholders["appLabel"] = if (isNightly) "OUI-SPY Lite Nightly" else "OUI-SPY Lite"
     defaultConfig.manifestPlaceholders["carCategory"] = if (carLists) "POI" else "NAVIGATION"
     defaultConfig.manifestPlaceholders["carWhole"] = "${!carLists}"
 

@@ -75,7 +75,7 @@ jobs:
       - name: Sync firmware into app assets and dist/
         env:
           TAG: ${{ steps.meta.outputs.tag }}
-        run: python3 tools/sync_firmware.py --tag "$TAG"
+        run: python3 tools/sync_firmware.py --tag "$TAG" --channel stable --commit "${GITHUB_SHA::7}"
 
       - name: Run OUI-SPY Doctor CLI tests (if present)
         run: |
@@ -184,6 +184,14 @@ jobs:
           cp app/build/app/outputs/flutter-apk/app-arm64-v8a-release.apk dist/OUI-SPY-Lite-arm64.apk
           cp app/build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk dist/OUI-SPY-Lite-armv7.apk
           cp app/build/app/outputs/flutter-apk/app-release.apk dist/OUI-SPY-Lite-universal.apk
+
+          AAPT2="$(find "$ANDROID_HOME/build-tools" -name aapt2 | sort -V | tail -n 1)"
+          test -n "$AAPT2"
+          BADGING="$("$AAPT2" dump badging dist/OUI-SPY-Lite-arm64.apk)"
+          echo "$BADGING" | head -n 5
+          echo "$BADGING" | grep -qF "package: name='com.ouispy.lite'"
+          echo "$BADGING" | grep -qF "application-label:'OUI-SPY Lite'"
+
           (
             cd dist
             sha256sum OUI-SPY-Lite-arm64.apk OUI-SPY-Lite-armv7.apk OUI-SPY-Lite-universal.apk ouispyblue-lite.bin firmware-manifest.json > SHA256SUMS.txt

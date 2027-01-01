@@ -1,0 +1,309 @@
+name: Nightly
+
+on:
+  push:
+    branches: [nightly]
+    paths-ignore:
+      - 'README.md'
+      - 'CHANGELOG.md'
+      - 'AGENTS.md'
+      - 'LICENSE'
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: 'Optional git ref to build as nightly (defaults to nightly)'
+        required: false
+        default: 'nightly'
+        type: string
+
+concurrency:
+  group: nightly-prerelease
+  cancel-in-progress: true
+
+permissions:
+  contents: write
+
+jobs:
+  check:
+    name: Check if nightly commit changed
+    runs-on: ubuntu-latest
+    outputs:
+      should_build: ${{ steps.cmp.outputs.should_build }}
+      sha: ${{ steps.cmp.outputs.sha }}
+      short_sha: ${{ steps.cmp.outputs.short_sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.ref != '' && inputs.ref || github.ref }}
+          fetch-depth: 1
+
+      - name: Compare target commit with existing nightly tag
+        id: cmp
+        run: |
+          SHA="$(git rev-parse HEAD)"
+          SHORT_SHA="${SHA:0:7}"
+          EXISTING_SHA="$(git ls-remote origin refs/tags/nightly | awk '{print $1}')"
+          echo "sha=$SHA" >> "$GITHUB_OUTPUT"
+          echo "short_sha=$SHORT_SHA" >> "$GITHUB_OUTPUT"
+          if [ "${{ github.event_name }}" = "push" ] && [ -n "$EXISTING_SHA" ] && [ "$EXISTING_SHA" = "$SHA" ]; then
+            echo "Commit $SHORT_SHA is already published as nightly; skipping."
+            echo "should_build=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "Building nightly for commit $SHORT_SHA (previous tag: ${EXISTING_SHA:-none})."
+            echo "should_build=true" >> "$GITHUB_OUTPUT"
+          fi
+
+  firmware:
+    name: Build & Validate Nightly Firmware
+    needs: check
+    if: needs.check.outputs.should_build == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.check.outputs.sha }}
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Cache PlatformIO
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.platformio
+            ~/.cache/pip
+          key: pio-${{ runner.os }}-${{ hashFiles('firmware/common.ini', 'firmware/ouispy/platformio.ini') }}
+          restore-keys: |
+            pio-${{ runner.os }}-
+
+      - name: Install PlatformIO
+        run: pip install --upgrade platformio
+
+      - name: Run firmware host unit test
+        working-directory: firmware
+        run: |
+          g++ -std=gnu++17 -O1 -Wall -Wextra \
+            -I test/host/buzz_stub -I lib/oui_mesh/src \
+            test/host/rb_buzz_lite_test.cpp -o /tmp/rb_buzz_lite_test
+          /tmp/rb_buzz_lite_test
+
+      - name: Build ouispy firmware
+        working-directory: firmware/ouispy
+        run: pio run
+
+      - name: Sync firmware into app assets and dist/
+        env:
+          SHORT_SHA: ${{ needs.check.outputs.short_sha }}
+        run: python3 tools/sync_firmware.py --tag nightly --channel nightly --commit "$SHORT_SHA"
+
+      - name: Run OUI-SPY Doctor CLI tests
+        run: python3 tools/test_ouispy_doctor.py
+
+      - name: Upload nightly firmware bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: firmware-bundle-nightly
+          if-no-files-found: error
+          retention-days: 1
+          path: |
+            dist/ouispyblue-lite.bin
+            dist/firmware-manifest.json
+            app/assets/firmware/ouispyblue.bin
+            app/assets/firmware/manifest.json
+
+  publish:
+    name: Build Nightly APKs & Publish Pre-release
+    needs: [check, firmware]
+    if: needs.check.outputs.should_build == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Free runner disk space
+        run: |
+          df -h
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup /usr/local/share/boost /usr/local/lib/android/sdk/ndk /opt/hostedtoolcache/CodeQL
+          df -h
+
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.check.outputs.sha }}
+          fetch-depth: 0
+
+      - name: Fetch main for release notes comparison
+        run: git fetch origin main:refs/remotes/origin/main || true
+
+      - name: Download nightly firmware bundle
+        uses: actions/download-artifact@v4
+        with:
+          name: firmware-bundle-nightly
+          path: .
+
+      - name: Verify firmware artifact paths
+        run: |
+          ls -la dist/ouispyblue-lite.bin dist/firmware-manifest.json app/assets/firmware/ouispyblue.bin app/assets/firmware/manifest.json
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.50.0'
+          channel: stable
+          cache: true
+
+      - name: Install Flutter dependencies
+        working-directory: app
+        run: flutter pub get
+
+      - name: Analyze Flutter app
+        working-directory: app
+        run: |
+          flutter analyze --no-pub 2>&1 | tee /tmp/analyze.log
+          if grep -E '^\s*(error|warning)\s+•' /tmp/analyze.log; then
+            echo "Analyzer reported errors or warnings."
+            exit 1
+          fi
+
+      - name: Run Flutter tests
+        working-directory: app
+        run: flutter test
+
+      - name: Configure optional Android release keystore
+        env:
+          ANDROID_KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          if [ -n "$ANDROID_KEYSTORE_B64" ] && [ -n "$ANDROID_KEYSTORE_PASSWORD" ] && [ -n "$ANDROID_KEY_ALIAS" ] && [ -n "$ANDROID_KEY_PASSWORD" ]; then
+            echo "$ANDROID_KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/release.jks"
+            {
+              echo "KEYSTORE_PATH=$RUNNER_TEMP/release.jks"
+              echo "KEYSTORE_PASSWORD=$ANDROID_KEYSTORE_PASSWORD"
+              echo "KEY_ALIAS=$ANDROID_KEY_ALIAS"
+              echo "KEY_PASSWORD=$ANDROID_KEY_PASSWORD"
+            } >> "$GITHUB_ENV"
+            echo "Configured dedicated release keystore."
+          else
+            echo "No release keystore secrets set; falling back to debug signing key."
+          fi
+
+      - name: Accept Android SDK licenses
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null 2>&1 || true
+
+      - name: Compute nightly version metadata
+        env:
+          SHORT_SHA: ${{ needs.check.outputs.short_sha }}
+        run: |
+          BASE_VER="$(awk '/^version:/{print $2; exit}' app/pubspec.yaml | cut -d+ -f1)"
+          NIGHTLY_VERSION_CODE="$(( $(date -u +%s) / 60 ))"
+          NIGHTLY_VERSION_NAME="${BASE_VER}-nightly.${SHORT_SHA}"
+          {
+            echo "APP_CHANNEL=nightly"
+            echo "BASE_VER=$BASE_VER"
+            echo "NIGHTLY_VERSION_CODE=$NIGHTLY_VERSION_CODE"
+            echo "NIGHTLY_VERSION_NAME=$NIGHTLY_VERSION_NAME"
+          } >> "$GITHUB_ENV"
+          echo "Nightly version: $NIGHTLY_VERSION_NAME ($NIGHTLY_VERSION_CODE)"
+
+      - name: Build split-per-ABI nightly release APKs
+        working-directory: app
+        env:
+          SHORT_SHA: ${{ needs.check.outputs.short_sha }}
+        run: |
+          flutter build apk --release --split-per-abi \
+            --dart-define=APP_CHANNEL=nightly \
+            --dart-define=APP_BUILD_SHA="$SHORT_SHA"
+
+      - name: Build universal nightly release APK
+        working-directory: app
+        env:
+          SHORT_SHA: ${{ needs.check.outputs.short_sha }}
+        run: |
+          flutter build apk --release \
+            --dart-define=APP_CHANNEL=nightly \
+            --dart-define=APP_BUILD_SHA="$SHORT_SHA"
+
+      - name: Collect nightly artifacts, verify APK, and write SHA256SUMS.txt
+        run: |
+          cp app/build/app/outputs/flutter-apk/app-arm64-v8a-release.apk dist/OUI-SPY-Lite-Nightly-arm64.apk
+          cp app/build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk dist/OUI-SPY-Lite-Nightly-armv7.apk
+          cp app/build/app/outputs/flutter-apk/app-release.apk dist/OUI-SPY-Lite-Nightly-universal.apk
+
+          AAPT2="$(find "$ANDROID_HOME/build-tools" -name aapt2 | sort -V | tail -n 1)"
+          test -n "$AAPT2"
+          BADGING="$("$AAPT2" dump badging dist/OUI-SPY-Lite-Nightly-arm64.apk)"
+          echo "$BADGING" | head -n 5
+          echo "$BADGING" | grep -qF "package: name='com.ouispy.lite.nightly'"
+          echo "$BADGING" | grep -qF "application-label:'OUI-SPY Lite Nightly'"
+
+          (
+            cd dist
+            sha256sum OUI-SPY-Lite-Nightly-arm64.apk OUI-SPY-Lite-Nightly-armv7.apk OUI-SPY-Lite-Nightly-universal.apk ouispyblue-lite.bin firmware-manifest.json > SHA256SUMS.txt
+            cat SHA256SUMS.txt
+          )
+
+      - name: Update nightly tag and publish rolling pre-release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          BUILD_SHA: ${{ needs.check.outputs.sha }}
+          SHORT_SHA: ${{ needs.check.outputs.short_sha }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag -f nightly "$BUILD_SHA"
+          git push -f origin refs/tags/nightly
+
+          BUILT_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          {
+            echo "Rolling bleeding-edge **Nightly** pre-release built from \`nightly\` branch."
+            echo ""
+            echo "- **Base version:** \`${BASE_VER}\`"
+            echo "- **Version name:** \`${NIGHTLY_VERSION_NAME}\` (versionCode \`${NIGHTLY_VERSION_CODE}\`)"
+            echo "- **Commit:** \`${BUILD_SHA}\`"
+            echo "- **Built at:** \`${BUILT_AT}\`"
+            echo "- **Android package:** \`com.ouispy.lite.nightly\` (installs side-by-side with stable \`com.ouispy.lite\`)"
+            echo ""
+            echo "### Changes vs \`main\`"
+            if git rev-parse --verify origin/main >/dev/null 2>&1; then
+              LOG="$(git log --oneline origin/main.."$BUILD_SHA")"
+              if [ -n "$LOG" ]; then
+                echo "$LOG" | sed 's/^/- /'
+              else
+                echo "- In sync with \`main\` (no exploratory commits ahead)."
+              fi
+            else
+              echo "- \`origin/main\` ref unavailable for comparison."
+            fi
+          } > dist/nightly-notes.md
+          cat dist/nightly-notes.md
+
+          if gh release view nightly >/dev/null 2>&1; then
+            gh release edit nightly \
+              --prerelease \
+              --latest=false \
+              --title "OUI-SPY Lite Nightly ($SHORT_SHA)" \
+              --notes-file dist/nightly-notes.md
+            gh release upload nightly --clobber \
+              dist/OUI-SPY-Lite-Nightly-arm64.apk \
+              dist/OUI-SPY-Lite-Nightly-armv7.apk \
+              dist/OUI-SPY-Lite-Nightly-universal.apk \
+              dist/ouispyblue-lite.bin \
+              dist/firmware-manifest.json \
+              dist/SHA256SUMS.txt
+          else
+            gh release create nightly \
+              --target "$BUILD_SHA" \
+              --prerelease \
+              --latest=false \
+              --title "OUI-SPY Lite Nightly ($SHORT_SHA)" \
+              --notes-file dist/nightly-notes.md \
+              dist/OUI-SPY-Lite-Nightly-arm64.apk \
+              dist/OUI-SPY-Lite-Nightly-armv7.apk \
+              dist/OUI-SPY-Lite-Nightly-universal.apk \
+              dist/ouispyblue-lite.bin \
+              dist/firmware-manifest.json \
+              dist/SHA256SUMS.txt
+          fi

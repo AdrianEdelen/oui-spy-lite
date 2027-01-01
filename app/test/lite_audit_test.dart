@@ -1104,6 +1104,31 @@ void main() {
     await tester.runAsync(() => bleMesh.stop());
     Wardrive.I.cancelTimersForTest();
   });
+
+  testWidgets('25. LiteFirmwareView shows Stable and Nightly controls and switches cleanly', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    FlutterSecureStorage.setMockInitialValues({});
+    final m = Model();
+    final s = Settings();
+    await s.load();
+    Board.I.reset();
+    Board.I.detach();
+    App.I = App.forTest(m, s, Dashboard(m, s));
+    applyReconTheme(reconThemeIndex(s.theme));
+
+    await tester.pumpWidget(const OuiSpyApp(home: LiteFirmwareView()));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Stable'), findsOneWidget);
+    expect(find.text('Nightly'), findsOneWidget);
+
+    await tester.tap(find.text('Nightly'));
+    await tester.pumpAndSettle();
+
+    final prefs = await SharedPreferences.getInstance();
+    expect(prefs.getString('lite_fw_channel'), 'nightly');
+    expect(tester.takeException(), isNull);
+  });
 }
 
 class _FakeLineLink implements LineLink {
