@@ -8,6 +8,7 @@ import '../data/ble_link.dart';
 import '../data/blue_modes.dart';
 import '../data/exp_flags.dart';
 import '../data/firmware.dart';
+import '../data/lite_updater.dart';
 import '../data/repo_firmware.dart';
 import '../data/settings.dart';
 import '../data/signatures.dart' show litePresets;
@@ -44,6 +45,14 @@ class _LiteSettingsViewState extends State<LiteSettingsView> {
   bool _volBusy = false;
   bool _bleScanBusy = false;
   String _catBusy = '';
+  InstalledAppInfo? _appInfo;
+  AppUpdateCheckResult? _appUpdate;
+  bool _appChecking = false;
+  bool _appInstalling = false;
+  int _appDlGot = 0;
+  int _appDlTotal = 0;
+  String _appUpdateMsg = '';
+  String _appUpdateErr = '';
 
   Settings get s => App.I.s;
 
@@ -64,6 +73,90 @@ class _LiteSettingsViewState extends State<LiteSettingsView> {
       if (!mounted || c == null) return;
       setState(() => _cachedTag = RepoFwService.formatCachedTag(c.meta));
     });
+    if (ExpFlags.inAppUpdater) {
+      LiteAppUpdater.I.readInstalledInfo().then((info) {
+        if (!mounted) return;
+        setState(() => _appInfo = info);
+      });
+    }
+  }
+
+  Future<void> _checkAppUpdate() async {
+    if (!ExpFlags.inAppUpdater || _appChecking || _appInstalling) return;
+    setState(() {
+      _appChecking = true;
+      _appUpdateErr = '';
+      _appUpdateMsg = 'Checking GitHub for ${currentAppChannel.label} updates...';
+    });
+    try {
+      final res = await LiteAppUpdater.I.checkForUpdate();
+      if (!mounted) return;
+      setState(() {
+        _appInfo = res.installed;
+        _appUpdate = res;
+        _appUpdateMsg = res.message;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _appUpdateMsg = '';
+        _appUpdateErr = '$e';
+      });
+    } finally {
+      if (mounted) setState(() => _appChecking = false);
+    }
+  }
+
+  Future<void> _installAppUpdate() async {
+    if (!ExpFlags.inAppUpdater || _appInstalling || _appChecking) return;
+    final candidate = _appUpdate?.candidate;
+    if (candidate == null || !(_appUpdate?.updateAvailable ?? false)) return;
+    setState(() {
+      _appInstalling = true;
+      _appDlGot = 0;
+      _appDlTotal = candidate.apk.size;
+      _appUpdateErr = '';
+      _appUpdateMsg = 'Preparing ${candidate.manifest.version}...';
+    });
+    try {
+      final res = await LiteAppUpdater.I.downloadAndInstall(
+        candidate,
+        onProgress: (got, total) {
+          if (!mounted) return;
+          setState(() {
+            _appDlGot = got;
+            _appDlTotal = total;
+            _appUpdateMsg = 'Downloading ${candidate.manifest.version}...';
+          });
+        },
+      );
+      if (!mounted) return;
+      setState(() {
+        if (res.status == AppInstallStatus.refused) {
+          _appUpdateErr = res.message;
+          _appUpdateMsg = '';
+        } else {
+          _appUpdateMsg = res.message;
+          if (_appUpdate != null && res.status == AppInstallStatus.needsPermission) {
+            _appUpdate = AppUpdateCheckResult(
+              installed: _appUpdate!.installed,
+              candidate: candidate,
+              updateAvailable: true,
+              alreadyDownloaded: true,
+              message: res.message,
+            );
+          }
+        }
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _appUpdateMsg = '';
+        _appUpdateErr = '$e';
+      });
+    } finally {
+      if (mounted) setState(() => _appInstalling = false);
+    }
   }
 
   Future<void> _setAudio({bool? buzzer, bool? led}) async {
@@ -1068,7 +1161,85 @@ class _LiteSettingsViewState extends State<LiteSettingsView> {
                 ),
               ],
             ),
-            if (isExperimentalBuild)
+            if (ExpFlags.inAppUpdater)
+              Builder(
+                builder: (_) {
+                  final ch = currentAppChannel;
+                  final tagColor = switch (ch) {
+                    AppChannel.experimental => C.amber,
+                    AppChannel.rc => C.cyan,
+                    AppChannel.stable => C.green,
+                  };
+                  final info = _appInfo;
+                  final verText = info?.displayVersion ?? appVersion;
+                  final buildNum = info?.versionCode;
+                  final update = _appUpdate;
+                  final canInstall = (update?.updateAvailable ?? false) && update?.candidate != null;
+                  final alreadyDl = update?.alreadyDownloaded ?? false;
+                  final pct = _appDlTotal > 0 ? (_appDlGot / _appDlTotal).clamp(0.0, 1.0) : null;
+                  String mb(int b) => '${(b / (1024 * 1024)).toStringAsFixed(1)} MB';
+
+                  return Group(
+                    title: 'App & Updates',
+                    children: [
+                      Tile(
+                        icon: Ph.downloadSimple,
+                        color: tagColor,
+                        title: 'OUI-SPY Lite',
+                        subtitle: Text(
+                          buildNum != null ? 'Version $verText · Build $buildNum' : 'Version $verText',
+                          style: T.meta,
+                        ),
+                        trailing: Tag(ch.label, color: tagColor),
+                      ),
+                      const Divider(indent: 16, endIndent: 16, color: C.line),
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(16, 12, 16, 14),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            if (_appUpdateMsg.isNotEmpty) ...[
+                              Text(_appUpdateMsg, style: T.meta.copyWith(color: C.soft)),
+                              const SizedBox(height: 8),
+                            ],
+                            if (_appUpdateErr.isNotEmpty) ...[
+                              Text(_appUpdateErr, style: T.meta.copyWith(color: C.red)),
+                              const SizedBox(height: 8),
+                            ],
+                            if (_appInstalling) ...[
+                              LinearProgressIndicator(value: pct, minHeight: 5),
+                              const SizedBox(height: 6),
+                              Text(
+                                _appDlTotal > 0 ? '${mb(_appDlGot)} / ${mb(_appDlTotal)}' : mb(_appDlGot),
+                                style: T.code.copyWith(color: C.muted),
+                              ),
+                              const SizedBox(height: 10),
+                            ],
+                            Wrap(
+                              spacing: 8,
+                              runSpacing: 8,
+                              children: [
+                                if (canInstall)
+                                  FilledButton.icon(
+                                    onPressed: (_appChecking || _appInstalling) ? null : _installAppUpdate,
+                                    icon: _appInstalling ? _spinner() : Icon(Ph.downloadSimple, size: 16),
+                                    label: Text(alreadyDl ? 'Install Update' : 'Download & Install'),
+                                  ),
+                                OutlinedButton.icon(
+                                  onPressed: (_appChecking || _appInstalling) ? null : _checkAppUpdate,
+                                  icon: _appChecking ? _spinner() : Icon(Ph.arrowsClockwise, size: 16),
+                                  label: Text(canInstall ? 'Check Again' : 'Check for Updates'),
+                                ),
+                              ],
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  );
+                },
+              )
+            else if (isExperimentalBuild)
               Padding(
                 padding: const EdgeInsets.fromLTRB(20, 12, 20, 0),
                 child: Text(

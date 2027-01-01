@@ -32,4 +32,8 @@ abstract final class ExpFlags {
   /// Catalog-driven alert categories & per-category customizable board piezo tones
   /// (`buzzcfg`, `buzztone`, `buzzplay`, and board tone picker in Settings).
   static const bool customAlertTones = isExperimentalBuild;
+
+  /// In-app Android APK self-updater (`app-manifest.json` + `ApkInstaller`) and
+  /// always-visible app version/channel summary in Settings.
+  static const bool inAppUpdater = isExperimentalBuild;
 }

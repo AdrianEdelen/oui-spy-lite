@@ -51,6 +51,19 @@ class ApkInstaller : FlutterPlugin, MethodChannel.MethodCallHandler {
     }
 
     override fun onMethodCall(call: MethodCall, result: MethodChannel.Result) {
+        // exp-only: ExpFlags.inAppUpdater queries installed versionCode and supported ABIs
+        if (call.method == "info") {
+            val ctx = context ?: return result.success(null)
+            val pi = installedInfo(ctx.packageManager, ctx.packageName)
+            return result.success(
+                mapOf(
+                    "packageName" to ctx.packageName,
+                    "versionName" to (pi?.versionName ?: ""),
+                    "versionCode" to pi?.longVersionCode,
+                    "supportedAbis" to Build.SUPPORTED_ABIS.toList(),
+                ),
+            )
+        }
         if (call.method != "install" && call.method != "car") return result.notImplemented()
         val ctx = context ?: return result.success("the app is not ready")
         result.success(
