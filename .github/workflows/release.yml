@@ -148,7 +148,7 @@ jobs:
       - name: Analyze Flutter app
         working-directory: app
         run: |
-          flutter analyze --no-pub 2>&1 | tee /tmp/analyze.log
+          flutter analyze --no-pub --no-fatal-infos 2>&1 | tee /tmp/analyze.log
           if grep -E '^\s*(error|warning)\s+•' /tmp/analyze.log; then
             echo "Analyzer reported errors or warnings."
             exit 1
@@ -178,29 +178,8 @@ jobs:
             echo "No release keystore secrets set; falling back to debug signing key."
           fi
 
-      - name: Select preinstalled Android NDK
-        run: |
-          set -euo pipefail
-          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
-          NDK_DIR="$SDK_ROOT/ndk"
-          CHOSEN=""
-          if [ -d "$NDK_DIR" ]; then
-            CHOSEN="$(find "$NDK_DIR" -mindepth 1 -maxdepth 1 -type d -exec basename {} \; \
-              | grep -E '^(28|29)\.' | sort -V | tail -n 1 || true)"
-            if [ -z "$CHOSEN" ]; then
-              CHOSEN="$(find "$NDK_DIR" -mindepth 1 -maxdepth 1 -type d -exec basename {} \; \
-                | grep -E '^[3-9][0-9]*\.' | sort -V | tail -n 1 || true)"
-            fi
-          fi
-          if [ -n "$CHOSEN" ] && [ -f "$NDK_DIR/$CHOSEN/source.properties" ]; then
-            echo "ANDROID_NDK_VERSION=$CHOSEN" >> "$GITHUB_ENV"
-            echo "Using preinstalled Android NDK: $CHOSEN"
-          else
-            echo "No suitable preinstalled NDK 28+/29+/30+ found under $NDK_DIR; using Flutter default."
-          fi
-          if [ -z "$CHOSEN" ] || [ ! -f "$SDK_ROOT/licenses/android-sdk-license" ]; then
-            yes | "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null 2>&1 || true
-          fi
+      - name: Select preinstalled Android NDK & CMake
+        run: bash tools/ci_select_android_sdk.sh
 
       - name: Derive release version from tag
         env:

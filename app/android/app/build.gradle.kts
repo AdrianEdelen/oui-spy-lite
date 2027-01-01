@@ -14,11 +14,14 @@ plugins {
     id("dev.flutter.flutter-gradle-plugin")
 }
 
+val ciNdkVersion = System.getenv("ANDROID_NDK_VERSION")?.trim()?.takeIf { it.isNotEmpty() }
+val ciCmakeVersion = System.getenv("ANDROID_CMAKE_VERSION")?.trim()?.takeIf { it.isNotEmpty() }
+
 android {
     namespace = "com.colonelpanic.ouispy.ouispy_mesh"
     compileSdk = 36
-    System.getenv("ANDROID_NDK_VERSION")?.trim()?.takeIf { it.isNotEmpty() }?.let {
-        ndkVersion = it
+    if (ciNdkVersion != null) {
+        ndkVersion = ciNdkVersion
     }
 
     compileOptions {
@@ -104,6 +107,25 @@ android {
         release {
             // Use the dedicated release keystore when configured (e.g. CI secrets); fall back to debug for local dev builds.
             signingConfig = if (hasReleaseKey) signingConfigs.getByName("release") else signingConfigs.getByName("debug")
+        }
+    }
+}
+
+if (ciNdkVersion != null || ciCmakeVersion != null) {
+    val appProject = project
+    rootProject.subprojects {
+        if (this != appProject) {
+            plugins.withId("com.android.library") {
+                extensions.findByType(com.android.build.api.variant.LibraryAndroidComponentsExtension::class.java)
+                    ?.finalizeDsl { ext ->
+                        if (ciNdkVersion != null) {
+                            ext.ndkVersion = ciNdkVersion
+                        }
+                        if (ciCmakeVersion != null && ext.externalNativeBuild.cmake.path != null) {
+                            ext.externalNativeBuild.cmake.version = ciCmakeVersion
+                        }
+                    }
+            }
         }
     }
 }
