@@ -36,4 +36,8 @@ abstract final class ExpFlags {
   /// In-app Android APK self-updater (`app-manifest.json` + `ApkInstaller`) and
   /// always-visible app version/channel summary in Settings.
   static const bool inAppUpdater = isExperimentalBuild;
+
+  /// Hide the redundant top-bar and side-rail Alerts bell buttons (alerts live
+  /// inline on the default Track -> Alerts view and via `_AlertBanner`).
+  static const bool hideHeaderAlertsBell = isExperimentalBuild;
 }
