@@ -27,6 +27,8 @@ android {
 
     val appChannel = (System.getenv("APP_CHANNEL") ?: (project.findProperty("appChannel") as String?) ?: "stable").trim().lowercase()
     val isExperimental = appChannel == "experimental"
+    val appVersionCode = System.getenv("APP_VERSION_CODE")?.toIntOrNull()
+    val appVersionName = System.getenv("APP_VERSION_NAME")?.trim()?.takeIf { it.isNotEmpty() }
     val expVersionCode = System.getenv("EXPERIMENTAL_VERSION_CODE")?.toIntOrNull()
     val expVersionName = System.getenv("EXPERIMENTAL_VERSION_NAME")?.trim()?.takeIf { it.isNotEmpty() }
 
@@ -35,8 +37,16 @@ android {
         // Android 9 and newer
         minSdk = 28
         targetSdk = 35
-        versionCode = if (isExperimental && expVersionCode != null) expVersionCode else 30
-        versionName = if (isExperimental && expVersionName != null) expVersionName else "0.3.0"
+        versionCode = when {
+            isExperimental && expVersionCode != null -> expVersionCode
+            !isExperimental && appVersionCode != null -> appVersionCode
+            else -> flutter.versionCode
+        }
+        versionName = when {
+            isExperimental && expVersionName != null -> expVersionName
+            !isExperimental && appVersionName != null -> appVersionName
+            else -> flutter.versionName
+        }
     }
 
     // Android Auto: the whole app on the car's own screen (AutoWhole.kt), or with OUISPY_CAR_LISTS=1 the map behind Google's

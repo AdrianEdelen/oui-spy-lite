@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Release tag to build/publish (e.g. v0.1.1)'
+        description: 'Release tag to build/publish (e.g. v2027.1.0)'
         required: true
         type: string
       ref:
@@ -60,13 +60,28 @@ jobs:
       - name: Install PlatformIO
         run: pip install --upgrade platformio
 
-      - name: Run firmware host unit test
+      - name: Run firmware host unit tests
         working-directory: firmware
         run: |
           g++ -std=gnu++17 -O1 -Wall -Wextra -DOUISPY_EXPERIMENTAL=0 \
             -I test/host/buzz_stub -I lib/oui_mesh/src \
             test/host/rb_buzz_lite_test.cpp -o /tmp/rb_buzz_lite_test
           /tmp/rb_buzz_lite_test
+
+          g++ -std=gnu++17 -O1 -Wall -Wextra \
+            -I lib/oui_mesh/src \
+            test/host/fw_codec_test.cpp -o /tmp/fw_codec_test
+          /tmp/fw_codec_test
+
+          OUT="/tmp/mesh_ota_stable"
+          rm -rf "$OUT" && mkdir -p "$OUT"
+          OTA_F="-std=gnu++17 -O1 -g -Wall -Wno-unused-function -Wno-format-truncation -Wno-unknown-warning-option -DOUISPY_EXPERIMENTAL=0 -I test/host/ota_stubs -I test/host/stubs -I lib/oui_mesh/src -I lib/recon_link/src"
+          g++ $OTA_F -DMESH_OTA_SIDE=home -c test/host/mesh_ota_test.cpp -o "$OUT/home.o"
+          g++ $OTA_F -DMESH_OTA_SIDE=node -c test/host/mesh_ota_test.cpp -o "$OUT/node.o"
+          g++ $OTA_F -DMESH_OTA_SIDE=node2 -c test/host/mesh_ota_test.cpp -o "$OUT/node2.o"
+          g++ $OTA_F -c test/host/mesh_ota_test.cpp -o "$OUT/main.o"
+          g++ "$OUT/home.o" "$OUT/node.o" "$OUT/node2.o" "$OUT/main.o" -o "$OUT/mesh_ota_test"
+          "$OUT/mesh_ota_test"
 
       - name: Build ouispy firmware
         working-directory: firmware/ouispy
@@ -171,13 +186,40 @@ jobs:
       - name: Accept Android SDK licenses
         run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null 2>&1 || true
 
+      - name: Derive release version from tag
+        env:
+          TAG: ${{ needs.firmware.outputs.tag }}
+        run: |
+          if [[ "$TAG" =~ ^v([0-9]{4})\.([1-9]|1[0-2])\.([0-9]{1,2})$ ]]; then
+            YYYY="${BASH_REMATCH[1]}"
+            M="${BASH_REMATCH[2]}"
+            MICRO="${BASH_REMATCH[3]}"
+            APP_VERSION_NAME="${YYYY}.${M}.${MICRO}"
+            APP_VERSION_CODE="$(printf '%04d%02d%02d' "$YYYY" "$M" "$MICRO")"
+          else
+            PUB_VER="$(awk '/^version:/{print $2; exit}' app/pubspec.yaml)"
+            APP_VERSION_NAME="${PUB_VER%%+*}"
+            APP_VERSION_CODE="${PUB_VER##*+}"
+          fi
+          {
+            echo "APP_VERSION_NAME=$APP_VERSION_NAME"
+            echo "APP_VERSION_CODE=$APP_VERSION_CODE"
+          } >> "$GITHUB_ENV"
+          echo "Stable release version: $APP_VERSION_NAME ($APP_VERSION_CODE)"
+
       - name: Build split-per-ABI release APKs
         working-directory: app
-        run: flutter build apk --release --split-per-abi
+        run: |
+          flutter build apk --release --split-per-abi \
+            --dart-define=APP_VERSION="$APP_VERSION_NAME" \
+            --dart-define=APP_BUILD="$APP_VERSION_CODE"
 
       - name: Build universal release APK
         working-directory: app
-        run: flutter build apk --release
+        run: |
+          flutter build apk --release \
+            --dart-define=APP_VERSION="$APP_VERSION_NAME" \
+            --dart-define=APP_BUILD="$APP_VERSION_CODE"
 
       - name: Collect release artifacts and SHA256SUMS.txt
         run: |
@@ -191,6 +233,7 @@ jobs:
           echo "$BADGING" | head -n 5
           echo "$BADGING" | grep -qF "package: name='com.ouispy.lite'"
           echo "$BADGING" | grep -qF "application-label:'OUI-SPY Lite'"
+          echo "$BADGING" | grep -qF "versionName='${APP_VERSION_NAME}'"
 
           (
             cd dist
