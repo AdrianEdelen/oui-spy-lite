@@ -390,6 +390,7 @@ class _FwStageJob extends _Job {
   final void Function(String phase)? onPhase;
   final bool usb;
   static const bleHexChunk = 512;
+  static const fallbackHexChunk = 256;
   static const usbHexChunk = 1024;
   static const bleB64Chunk = 1024;
   static const usbB64Max = 4096;
@@ -437,6 +438,10 @@ class _FwStageJob extends _Job {
     }
     if (chunk > bleHexChunk) {
       chunk = bleHexChunk;
+      return true;
+    }
+    if (chunk > fallbackHexChunk) {
+      chunk = fallbackHexChunk;
       return true;
     }
     return false;
@@ -545,8 +550,8 @@ class _FwStageJob extends _Job {
         _to('verify');
         return const _Step.send('fwstatus');
       default:
-        // a lost line or reply: downgrade if the first chunk was rejected/dropped, then resend
-        if (off == 0) _downgrade();
+        // a lost line or reply: downgrade on first-chunk drop or repeated mid-stream timeouts
+        if (off == 0 || (ExpFlags.fastUsbFlash && misses >= 1)) _downgrade();
         if (++misses > 20) return _Step.fail('the board stopped answering at byte $off');
         return _Step.send(_data());
     }
@@ -850,6 +855,7 @@ class LocalMesh implements Backend {
   /// A line that is not echoed into the console: the phone's GPS fix or secret commands (blepin).
   Future<bool> sendQuiet(String line) async {
     if (!link.open) return false;
+    if (ExpFlags.fastUsbFlash && (staging || FwRun.I.running)) return false;
     try {
       assertSingleLineCmd(line);
       await link.send(line);
@@ -1019,7 +1025,7 @@ class LocalMesh implements Backend {
     // silent board (_second) never came: a lone board's catches came only through the catch-up,
     // which never alerts. Once a link: `feed always` (kept on the board), queued as a job so its
     // OK is never taken for another command's.
-    if (role == 'solo' && !_feedSet && (kind0 == 'reconblue' || isOuispyUnifiedKind(kind0))) {
+    if (role == 'solo' && !_feedSet && (kind0 == 'reconblue' || isOuispyUnifiedKind(kind0)) && !(ExpFlags.fastUsbFlash && (staging || FwRun.I.running))) {
       _feedSet = true;
       _q.add(_Job(['feed always'], 'OK', 'feed', silent: true));
       _pump();
@@ -2088,7 +2094,7 @@ class LocalMesh implements Backend {
       _feedSet = false;
     }
     if (link.open && _openAt == 0) _openAt = now;
-    if (link.open && _openAt > 0 && now - _openAt > 6 && now - _lastTlm > 12 && now - _feedAsked > 30) {
+    if (link.open && _openAt > 0 && now - _openAt > 6 && now - _lastTlm > 12 && now - _feedAsked > 30 && !(ExpFlags.fastUsbFlash && (staging || FwRun.I.running))) {
       _feedAsked = now;
       link.send('feed always');
     }
@@ -2384,7 +2390,7 @@ class LocalMesh implements Backend {
   bool get staging => _job is _FwStageJob || _q.any((j) => j is _FwStageJob);
 
   void _pump() {
-    link.suppressWatchdog = staging;
+    link.suppressWatchdog = staging || (ExpFlags.fastUsbFlash && FwRun.I.running);
     final j = _job;
     if (j != null) {
       if (_jobWatch.elapsed + _jobBackoff < j.wait) return;
@@ -2393,7 +2399,7 @@ class LocalMesh implements Backend {
     }
     if (_q.isEmpty) return;
     final n = _job = _q.removeAt(0);
-    link.suppressWatchdog = staging;
+    link.suppressWatchdog = staging || (ExpFlags.fastUsbFlash && FwRun.I.running);
     _send(n.first());
   }
 
@@ -2452,7 +2458,7 @@ class LocalMesh implements Backend {
     _job = null;
     _jobTimer?.cancel();
     _jobWatch.stop();
-    link.suppressWatchdog = staging;
+    link.suppressWatchdog = staging || (ExpFlags.fastUsbFlash && FwRun.I.running);
     if (err != null && !j.quiet) m.toast('${j.label}: $err');
     if (r != null && !j.quiet) m.toast('${j.label} sent');
     j.done.complete((r: r, err: err));

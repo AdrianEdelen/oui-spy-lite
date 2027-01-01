@@ -22,6 +22,7 @@ import 'package:flutter/widgets.dart' show AppLifecycleState, WidgetsBinding;
 import 'package:usb_serial/usb_serial.dart';
 
 import 'car_screen.dart' show CarScreen;
+import 'exp_flags.dart';
 import 'mac_serial.dart';
 
 /// A board on USB can be reached here: Android (USB OTG), the Mac and Linux. Not an iPhone: iOS
@@ -193,6 +194,13 @@ class UsbLink implements LineLink {
   bool _suppressWatchdog = false;
   bool _want = false;
   Future<bool>? _opening; // an open in flight (it may sit on Android's permission dialog)
+  Future<void> _sending = Future<void>.value();
+  int _sendGen = 0;
+
+  void _sendsOff() {
+    _sendGen++;
+    _sending = Future<void>.value();
+  }
 
   @override
   bool get suppressWatchdog => _suppressWatchdog;
@@ -346,6 +354,7 @@ class UsbLink implements LineLink {
   }
 
   Future<void> _close() async {
+    _sendsOff();
     await _sub?.cancel();
     _sub = null;
     final p = _port;
@@ -366,11 +375,21 @@ class UsbLink implements LineLink {
   }
 
   @override
-  Future<void> send(String line) async {
+  Future<void> send(String line) {
     assertSingleLineCmd(line);
-    final p = _port;
-    if (p == null) return;
-    await p.write(Uint8List.fromList(utf8.encode('${line.trim()}\n')));
+    if (!ExpFlags.fastUsbFlash) {
+      final p = _port;
+      if (p == null) return Future<void>.value();
+      return p.write(Uint8List.fromList(utf8.encode('${line.trim()}\n')));
+    }
+    final gen = _sendGen;
+    final f = _sending.then((_) async {
+      final p = _port;
+      if (p == null || gen != _sendGen) return;
+      await p.write(Uint8List.fromList(utf8.encode('${line.trim()}\n')));
+    });
+    _sending = f.then((_) {}, onError: (_) {});
+    return f;
   }
 }
 

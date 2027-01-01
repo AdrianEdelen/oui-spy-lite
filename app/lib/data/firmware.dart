@@ -35,7 +35,7 @@ import 'desk.dart' show deskBuild;
 import 'exp_flags.dart';
 import 'local_mesh.dart';
 import 'model.dart';
-import 'usb_link.dart' show boardLinks;
+import 'usb_link.dart' show LineLink, boardLinks;
 
 // ------------------------------------------------------------ SHA-256 (FIPS 180-4)
 
@@ -684,6 +684,10 @@ class FwRun extends ChangeNotifier {
 
   void _end([String err = '']) {
     running = false;
+    if (ExpFlags.fastUsbFlash && App.ready) {
+      App.I.usb?.link.suppressWatchdog = false;
+      App.I.ble?.link.suppressWatchdog = false;
+    }
     error = err;
     ended = now();
     _clock?.cancel();
@@ -1065,33 +1069,51 @@ class FwRun extends ChangeNotifier {
     stageDetail = 'asking $name what it has staged';
     all('staging', 1, up, pct: 0, detail: '$stageDetail (fwstatus)');
 
+    final suppressedLinks = <LineLink>{
+      if (ExpFlags.fastUsbFlash) ...[
+        mesh.link,
+        if (App.I.usb != null) App.I.usb!.link,
+        if (App.I.ble != null) App.I.ble!.link,
+      ],
+    };
+    for (final l in suppressedLinks) {
+      l.suppressWatchdog = true;
+    }
+
     String? pausedMode;
-    if (ExpFlags.fastUsbFlash && mesh.label == 'usb' && !img.c5) {
-      final pre = await mesh.nodeRun(board, 'fw_status');
-      final idle = pre.r?['idle'] is Map ? (pre.r!['idle'] as Map).cast<String, dynamic>() : null;
-      final alreadyStaged = idle != null && fwStagedIs(idle, img.size, img.sha256, strict: true);
-      final fastFw = ((idle?['fast'] as num?)?.toInt() ?? 0) == 1;
-      if (!alreadyStaged && !fastFw) {
-        final node = App.I.m.nodes[board];
-        final tlmKind = '${node?.tlm['kind'] ?? ''}'.trim();
-        final nodeKind = tlmKind.isNotEmpty ? tlmKind : nodeKindOf(node?.fw ?? '');
-        if (isOuispyUnifiedKind(nodeKind)) {
-          var runningMode = '${node?.tlm['app'] ?? ''}'.trim();
-          if (runningMode.isEmpty) {
-            final mr = await mesh.nodeRun(board, 'raw', {'line': 'mode', 'silent': true});
-            runningMode = RegExp(r'^OK mode (\S+)').firstMatch('${mr.r?['reply'] ?? ''}')?.group(1) ?? '';
-          }
-          if (_slowStageModes.contains(runningMode)) {
-            all('staging', 1, up, pct: 0, detail: 'Pausing $runningMode mode for faster USB upload');
-            final p = await mesh.nodeRun(board, 'blue_mode', {'mode': '-', 'silent': true});
-            if (p.r != null) pausedMode = runningMode;
+    final ({Map<String, dynamic>? r, String? err}) st;
+    try {
+      if (ExpFlags.fastUsbFlash && mesh.label == 'usb' && !img.c5) {
+        final pre = await mesh.nodeRun(board, 'fw_status');
+        final idle = pre.r?['idle'] is Map ? (pre.r!['idle'] as Map).cast<String, dynamic>() : null;
+        final alreadyStaged = idle != null && fwStagedIs(idle, img.size, img.sha256, strict: true);
+        final fastFw = ((idle?['fast'] as num?)?.toInt() ?? 0) == 1;
+        if (!alreadyStaged && !fastFw) {
+          final node = App.I.m.nodes[board];
+          final tlmKind = '${node?.tlm['kind'] ?? ''}'.trim();
+          final nodeKind = tlmKind.isNotEmpty ? tlmKind : nodeKindOf(node?.fw ?? '');
+          if (isOuispyUnifiedKind(nodeKind)) {
+            var runningMode = '${node?.tlm['app'] ?? ''}'.trim();
+            if (runningMode.isEmpty) {
+              final mr = await mesh.nodeRun(board, 'raw', {'line': 'mode', 'silent': true});
+              runningMode = RegExp(r'^OK mode (\S+)').firstMatch('${mr.r?['reply'] ?? ''}')?.group(1) ?? '';
+            }
+            if (_slowStageModes.contains(runningMode)) {
+              all('staging', 1, up, pct: 0, detail: 'Pausing $runningMode mode for faster USB upload');
+              final p = await mesh.nodeRun(board, 'blue_mode', {'mode': '-', 'silent': true});
+              final rep = '${p.r?['reply'] ?? ''}'.toLowerCase();
+              if (p.r != null && !rep.contains('reboot')) {
+                pausedMode = runningMode;
+              } else if (rep.contains('reboot')) {
+                all('staging', 1, up, pct: 0, detail: 'Board rebooted to pause $runningMode; waiting for reconnect...');
+                await _until(() => !mesh.link.open, const Duration(seconds: 3));
+                await _until(() => mesh.link.open, const Duration(seconds: 15));
+              }
+            }
           }
         }
       }
-    }
 
-    final ({Map<String, dynamic>? r, String? err}) st;
-    try {
       st = await mesh.nodeRun(board, 'fw_stage', {
         'image': img.bytes,
         'sha256': img.sha256,
@@ -1132,6 +1154,9 @@ class FwRun extends ChangeNotifier {
         try {
           await mesh.nodeRun(board, 'blue_mode', {'mode': pausedMode, 'silent': true});
         } catch (_) {}
+      }
+      for (final l in suppressedLinks) {
+        l.suppressWatchdog = false;
       }
     }
     if (st.r == null) {

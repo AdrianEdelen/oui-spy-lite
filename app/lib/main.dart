@@ -33,7 +33,7 @@ import 'data/mac_serial_port.dart';
 import 'data/macdb.dart';
 import 'data/model.dart';
 import 'data/recon_gps.dart';
-import 'data/exp_flags.dart' show isExperimentalBuild, isRcBuild;
+import 'data/exp_flags.dart' show ExpFlags, isExperimentalBuild, isRcBuild;
 import 'data/rid_lookup.dart';
 import 'data/saved_maps.dart' show showArea;
 import 'data/settings.dart';
@@ -587,6 +587,7 @@ Future<void> main() async {
   String? crashNote = crash == null ? null : crashSummary(crash);
   if (crashNote != null) debugPrint('last crash: $crashNote');
   Timer.periodic(const Duration(seconds: 10), (_) {
+    if (ExpFlags.fastUsbFlash && FwRun.I.running) return;
     final l = App.I.ble?.link;
     if (l is! BleLink || !l.open) return;
     if (crashNote != null) {

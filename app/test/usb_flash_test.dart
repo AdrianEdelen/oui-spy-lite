@@ -161,6 +161,7 @@ class _BoardSim {
     this.b64Cap,
     this.onData,
     this.onFwSelf,
+    this.onBlue,
   });
 
   final String id = 'A1B2C3';
@@ -171,6 +172,7 @@ class _BoardSim {
   final int? b64Cap;
   final bool Function(String cmd, int off, List<int> chunk, void Function(String) emit)? onData;
   final void Function(void Function(String) emit)? onFwSelf;
+  final bool Function(String target, void Function(String) emit)? onBlue;
 
   final commands = <String>[];
   final dataCommands = <String>[];
@@ -202,6 +204,7 @@ class _BoardSim {
     }
     if (cmd.startsWith('blue ')) {
       final target = cmd.substring(5).trim();
+      if (onBlue?.call(target, emit) == true) return '';
       mode = target == '-' ? 'none' : target;
       emit('OK blue $target (live)');
       return '';
@@ -557,6 +560,202 @@ void main() {
     expect(sim.commands.contains('status'), isTrue);
     expect(reconnected.elapsed, lessThan(const Duration(seconds: 4)));
   });
+
+  test('8. sendQuiet is silenced while FwRun is active over USB', () async {
+    final img = _makeTestImage();
+    bool? quietSentResult;
+    late LocalMesh meshRef;
+    final sim = _BoardSim(
+      fast: false,
+      b64Cap: null,
+      mode: 'detector',
+      onData: (cmd, off, chunk, emit) {
+        if (off == 0) {
+          unawaited(
+            meshRef.sendQuiet('gps phone 36.0 -79.7 5 1700000000').then((ok) {
+              quietSentResult = ok;
+            }),
+          );
+        }
+        return false;
+      },
+    );
+    final env = await _setupUsb(sim);
+    meshRef = env.mesh;
+    addTearDown(() => env.mesh.stop());
+
+    await FwRun.I.run([sim.id], img: img);
+    await _waitForRunDone();
+
+    expect(quietSentResult, isFalse);
+    expect(sim.commands.any((c) => c.startsWith('gps ')), isFalse);
+  });
+
+  test('9. UsbLink.send serializes concurrent writes strictly in FIFO order', () async {
+    final started = <String>[];
+    final finished = <String>[];
+
+    final board = _SerialUsbBoard((_) async {});
+    final link = UsbLink(board);
+    addTearDown(() => link.stop());
+    expect(await link.start(), isTrue);
+
+    final gate = Completer<void>();
+    board.onWrite = (bytes) async {
+      final label = utf8.decode(bytes).trim();
+      started.add(label);
+      if (label == 'first') await gate.future;
+      finished.add(label);
+    };
+
+    final f1 = link.send('first');
+    final f2 = link.send('second');
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    expect(started, ['first']);
+    expect(finished, isEmpty);
+
+    gate.complete();
+    await Future.wait([f1, f2]);
+    expect(started, ['first', 'second']);
+    expect(finished, ['first', 'second']);
+  });
+
+  test('10. dual USB + BLE suppresses both watchdogs during staging and restores after', () async {
+    final img = _makeTestImage();
+    late UsbLink usbLink;
+    late _FakeBleLink bleLink;
+    bool? usbSuppressedDuringData;
+    bool? bleSuppressedDuringData;
+
+    final sim = _BoardSim(
+      fast: false,
+      b64Cap: null,
+      mode: 'detector',
+      onData: (cmd, off, chunk, emit) {
+        if (off == 0) {
+          usbSuppressedDuringData = usbLink.suppressWatchdog;
+          bleSuppressedDuringData = bleLink.suppressWatchdog;
+        }
+        return false;
+      },
+    );
+
+    SharedPreferences.setMockInitialValues({});
+    FlutterSecureStorage.setMockInitialValues({});
+    final m = Model();
+    final s = Settings();
+    await s.load();
+    final usbBoard = _FakeUsbBoard((cmd, conn) => sim.handle(cmd, conn.emitLine));
+    usbLink = UsbLink(usbBoard);
+    final usbMesh = LocalMesh(m, usbLink);
+    bleLink = _FakeBleLink((_, _) {});
+    final bleMesh = LocalMesh(m, bleLink);
+    App.I = App.forTest(m, s, Dashboard(m, s))
+      ..usb = usbMesh
+      ..ble = bleMesh;
+    App.I.rewire();
+    await usbMesh.start();
+    await bleMesh.start();
+    addTearDown(() async {
+      await usbMesh.stop();
+      await bleMesh.stop();
+    });
+
+    usbBoard.lastConn!.emitLine('TLM {"v":1,"id":"${sim.id}","role":"solo","kind":"ouispyblue","app":"detector"}');
+    usbBoard.lastConn!.emitLine('RST {"node":"${sim.id}","fw":"${sim.fw}","boots":1,"up":42}');
+    await Future<void>.delayed(const Duration(milliseconds: 25));
+
+    await FwRun.I.run([sim.id], img: img);
+    await _waitForRunDone();
+
+    expect(usbSuppressedDuringData, isTrue);
+    expect(bleSuppressedDuringData, isTrue);
+    expect(usbLink.suppressWatchdog, isFalse);
+    expect(bleLink.suppressWatchdog, isFalse);
+  });
+
+  test('11. mid-stream timeout downgrades 1024 B -> 512 B and bad hex downgrades 512 B -> 256 B', () async {
+    LocalMesh.fwDataWait = const Duration(milliseconds: 80);
+    final img = _makeTestImage();
+    var midTimeoutsLeft = 2;
+    var reject512 = true;
+    final sim = _BoardSim(
+      fast: false,
+      b64Cap: null,
+      mode: 'mesh',
+      onData: (cmd, off, chunk, emit) {
+        if (off == 1024 && chunk.length == 1024 && midTimeoutsLeft > 0) {
+          midTimeoutsLeft--;
+          return true; // silent drop -> triggers mid-stream downgrade to 512 B on 2nd timeout
+        }
+        if (off == 1536 && chunk.length == 512 && reject512) {
+          reject512 = false;
+          emit('ERR fwdata: bad hex'); // triggers final downgrade to 256 B
+          return true;
+        }
+        return false;
+      },
+    );
+    final env = await _setupUsb(sim);
+    addTearDown(() => env.mesh.stop());
+
+    await FwRun.I.run([sim.id], img: img);
+    await _waitForRunDone();
+
+    expect(sim.staged, isTrue);
+    expect(sim.received.toBytes(), img.bytes);
+    expect(sim.chunkSizes, containsAllInOrder([1024, 512, 256]));
+    expect(sim.chunkSizes.last, img.size - (sim.chunkSizes.fold<int>(0, (a, b) => a + b) - sim.chunkSizes.last));
+  });
+
+  test('12. non-live rebooting blue - reply waits for reconnect and does not restore mode in finally', () async {
+    final img = _makeTestImage();
+    late _FakeUsbBoard board;
+    late UsbLink link;
+    final sim = _BoardSim(
+      fast: false,
+      b64Cap: null,
+      mode: 'detector',
+      onBlue: (target, emit) {
+        if (target == '-') {
+          emit('OK blue - — rebooting');
+          Future<void>.delayed(const Duration(milliseconds: 20), () {
+            board.lastConn?.drop();
+            Future<void>.delayed(const Duration(milliseconds: 80), () {
+              link.again(now: true);
+            });
+          });
+          return true;
+        }
+        return false;
+      },
+    );
+
+    SharedPreferences.setMockInitialValues({});
+    FlutterSecureStorage.setMockInitialValues({});
+    final m = Model();
+    final s = Settings();
+    await s.load();
+    board = _FakeUsbBoard((cmd, conn) => sim.handle(cmd, conn.emitLine));
+    link = UsbLink(board);
+    final mesh = LocalMesh(m, link);
+    App.I = App.forTest(m, s, Dashboard(m, s))..usb = mesh;
+    App.I.rewire();
+    await mesh.start();
+    addTearDown(() => mesh.stop());
+
+    board.lastConn!.emitLine('TLM {"v":1,"id":"${sim.id}","role":"solo","kind":"ouispyblue","app":"detector"}');
+    board.lastConn!.emitLine('RST {"node":"${sim.id}","fw":"${sim.fw}","boots":1,"up":42}');
+    await Future<void>.delayed(const Duration(milliseconds: 25));
+
+    await FwRun.I.run([sim.id], img: img);
+    await _waitForRunDone();
+
+    expect(sim.commands.contains('blue -'), isTrue);
+    expect(sim.commands.contains('blue detector'), isFalse);
+    expect(sim.staged, isTrue);
+    expect(sim.received.toBytes(), img.bytes);
+  });
   });
 
   test('7. Stable build ignores fast/b64 advertisement, skips mode pause, and sends 512 B fwdata hex', skip: ExpFlags.fastUsbFlash ? 'Only applies when ExpFlags.fastUsbFlash is false' : null, () async {
@@ -577,4 +776,68 @@ void main() {
     expect(sim.stagedSha, img.sha256);
     expect(sim.received.toBytes(), img.bytes);
   });
+
+  test('Stable build leaves sendQuiet active during FwRun', skip: ExpFlags.fastUsbFlash ? 'Only applies when ExpFlags.fastUsbFlash is false' : null, () async {
+    final img = _makeTestImage();
+    bool? quietSentResult;
+    late LocalMesh meshRef;
+    final sim = _BoardSim(
+      fast: false,
+      b64Cap: null,
+      mode: 'detector',
+      onData: (cmd, off, chunk, emit) {
+        if (off == 0) {
+          unawaited(
+            meshRef.sendQuiet('gps phone 36.0 -79.7 5 1700000000').then((ok) {
+              quietSentResult = ok;
+            }),
+          );
+        }
+        return false;
+      },
+    );
+    final env = await _setupUsb(sim);
+    meshRef = env.mesh;
+    addTearDown(() => env.mesh.stop());
+
+    await FwRun.I.run([sim.id], img: img);
+    await _waitForRunDone();
+
+    expect(quietSentResult, isTrue);
+    expect(sim.commands.any((c) => c.startsWith('gps ')), isTrue);
+  });
+}
+
+class _SerialUsbConn implements UsbConn {
+  _SerialUsbConn(this.onWrite);
+  Future<void> Function(Uint8List bytes) onWrite;
+  final _in = StreamController<Uint8List>.broadcast();
+  bool closed = false;
+
+  @override
+  Stream<Uint8List> get input => _in.stream;
+
+  @override
+  Future<void> write(Uint8List bytes) => onWrite(bytes);
+
+  @override
+  Future<void> close() async {
+    if (closed) return;
+    closed = true;
+    if (!_in.isClosed) await _in.close();
+  }
+}
+
+class _SerialUsbBoard extends UsbBoard {
+  _SerialUsbBoard(this.onWrite);
+  Future<void> Function(Uint8List bytes) onWrite;
+
+  @override
+  String get key => 'serial-usb-1';
+
+  @override
+  String get name => 'Serial Test USB';
+
+  @override
+  Future<UsbConn?> connect(void Function(String) status) async => _SerialUsbConn((b) => onWrite(b));
 }

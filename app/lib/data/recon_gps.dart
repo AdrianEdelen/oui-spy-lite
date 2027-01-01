@@ -16,6 +16,8 @@ import '../main.dart';
 import '../views/map_edit.dart' show locationOk;
 import '../views/map_glide.dart' show fixMotion, liveLocation;
 import 'blue_modes.dart';
+import 'exp_flags.dart';
+import 'firmware.dart' show FwRun;
 import 'steady.dart';
 import 'wardrive.dart' show Wardrive;
 
@@ -73,6 +75,7 @@ class ReconGps extends ChangeNotifier {
       _toldSrc = setting;
       // the setting, then its state (GPSST)
       Future.microtask(() async {
+        if (ExpFlags.fastUsbFlash && FwRun.I.running) return;
         if (setting == 'onboard') await Board.I.send(ReconCmd.gpsPhoneOff);
         await Board.I.send(ReconCmd.gpsSrc(setting));
       });
@@ -145,6 +148,7 @@ class ReconGps extends ChangeNotifier {
   /// second (a still phone may not report one each second; under 3 s old). Each carries how
   /// old it is, so the Recon places it at the time it was taken, not when it got there.
   Future<void> _send() async {
+    if (ExpFlags.fastUsbFlash && FwRun.I.running) return;
     final p = last;
     if (!_streaming || p == null || !wants) return;
     final now = timeNow();
