@@ -378,6 +378,96 @@ void main() {
     expect(find.text('Flock / ALPR camera'), findsOneWidget);
   });
 
+  testWidgets('9b. Redundant header and side-rail Alerts bell buttons are removed while banner still works', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    FlutterSecureStorage.setMockInitialValues({});
+    final m = Model();
+    final s = Settings();
+    await s.load();
+    App.I = App.forTest(m, s, Dashboard(m, s));
+    applyReconTheme(reconThemeIndex(s.theme));
+    liteTab.value = 0;
+    trackSegment.value = 0;
+    addTearDown(() {
+      liteTab.value = 0;
+      trackSegment.value = 0;
+    });
+
+    await tester.pumpWidget(
+      const OuiSpyApp(
+        home: Shell(
+          pages: [
+            Center(child: Text('TrackBody')),
+            Center(child: Text('MapBody')),
+            Center(child: Text('SettingsBody')),
+          ],
+        ),
+      ),
+    );
+    await tester.pump();
+
+    // Phone layout (default width < railFrom), before any alert.
+    expect(find.byTooltip('Alerts'), findsNothing);
+    expect(find.byIcon(Ph.bell), findsNothing);
+    expect(find.byIcon(PhF.bellRinging), findsNothing);
+    expect(find.byTooltip('Silence phone & board'), findsOneWidget);
+
+    m.ingestDet({
+      'id': 43,
+      'ts': 1700000101.0,
+      'node': 'OUI1',
+      'mac': 'B4:1E:52:44:55:66',
+      'type': 'OUI',
+      'match': 'B41E52',
+      'descr': 'Flock Safety ALPR camera',
+      'rssi': -50,
+      'is_new': true,
+    });
+    await tester.pump(const Duration(milliseconds: 150));
+    await tester.pump();
+
+    // Bell remains absent after unacked alert; Quick Silence and AlertBanner remain.
+    expect(find.byTooltip('Alerts'), findsNothing);
+    expect(find.byIcon(Ph.bell), findsNothing);
+    expect(find.byIcon(PhF.bellRinging), findsNothing);
+    expect(find.byTooltip('Silence phone & board'), findsOneWidget);
+    expect(find.text('Flock / ALPR camera'), findsOneWidget);
+
+    // Tapping the banner from another tab/segment jumps back to Track -> Alerts.
+    liteTab.value = 2;
+    trackSegment.value = 1;
+    await tester.pump();
+    await tester.tap(find.text('Flock / ALPR camera'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 150));
+    expect(liteTab.value, 0);
+    expect(trackSegment.value, 0);
+
+    // Wide layout (>= railFrom): _SideRail renders tabs without Alerts cell.
+    tester.view.physicalSize = const Size(1200, 800);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(
+      const OuiSpyApp(
+        home: Shell(
+          pages: [
+            Center(child: Text('TrackBody')),
+            Center(child: Text('MapBody')),
+            Center(child: Text('SettingsBody')),
+          ],
+        ),
+      ),
+    );
+    await tester.pump();
+    expect(find.text('Track'), findsOneWidget);
+    expect(find.text('Map'), findsOneWidget);
+    expect(find.text('Settings'), findsOneWidget);
+    expect(find.byTooltip('Alerts'), findsNothing);
+    expect(find.text('Alerts'), findsNothing);
+    expect(find.byIcon(Ph.bell), findsNothing);
+    expect(find.byIcon(PhF.bellRinging), findsNothing);
+  });
+
   test('10. LocalMesh sets selfId from RST on a solo board before any TLM arrives', () async {
     final link = _FakeLineLink();
     final mesh = LocalMesh(Model(), link, store: MeshStore.test(null, false));

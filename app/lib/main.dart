@@ -1150,31 +1150,6 @@ class _ReconFrameState extends State<ReconFrame> {
                           icon: const Icon(Ph.speakerHigh, size: 20, color: C.soft),
                           onPressed: () => unawaited(setQuickSilence(true)),
                         ),
-                      Stack(
-                        clipBehavior: Clip.none,
-                        children: [
-                          IconButton(
-                            tooltip: 'Alerts',
-                            icon: Icon(m.alertsUnacked > 0 ? PhF.bellRinging : Ph.bell, size: 20, color: m.alertsUnacked > 0 ? C.amber : C.soft),
-                            onPressed: () => openAlerts(context),
-                          ),
-                          if (m.alertsUnacked > 0)
-                            Positioned(
-                              right: 6,
-                              top: 6,
-                              child: IgnorePointer(
-                                child: Container(
-                                  padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
-                                  decoration: BoxDecoration(color: C.red, borderRadius: BorderRadius.circular(3)),
-                                  child: Text(
-                                    m.alertsUnacked > 99 ? '99+' : '${m.alertsUnacked}',
-                                    style: const TextStyle(fontFamily: mono, color: C.bg, fontSize: 9.5, fontWeight: FontWeight.w700),
-                                  ),
-                                ),
-                              ),
-                            ),
-                        ],
-                      ),
                     ],
                   ],
                 ),
@@ -1345,27 +1320,6 @@ Widget _deskCap(double? maxWidth, Widget child) => desktopApp && maxWidth != nul
 bool isLive(Model m) => m.conns.values.any((c) => c.live);
 /// The number on the moon: the alerts not yet seen ([ReconFrame]).
 const moonCountKey = ValueKey('moon count');
-
-class _Badge extends StatelessWidget {
-  const _Badge(this.n, this.c);
-  final int n;
-  final Color c;
-  @override
-  Widget build(BuildContext context) => Container(
-    constraints: const BoxConstraints(minWidth: 17),
-    padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1.5),
-    decoration: BoxDecoration(
-      color: c,
-      borderRadius: BorderRadius.circular(9),
-      border: Border.all(color: C.bg, width: 1.5),
-    ),
-    child: Text(
-      n > 99 ? '99+' : '$n',
-      textAlign: TextAlign.center,
-      style: const TextStyle(fontFamily: sans, color: Colors.white, fontSize: 10, fontWeight: FontWeight.w700),
-    ),
-  );
-}
 
 /// A count on a key or a button of a car's screen.
 Widget countBadge(int n, Color c, {Color ink = Colors.white}) => Container(
@@ -1690,50 +1644,37 @@ class _SideRail extends StatelessWidget {
   final int tab;
   final ValueChanged<int> onTap;
   @override
-  Widget build(BuildContext context) => SelectBuilder<(int, int)>(
-    listenable: Listenable.merge([App.I.m, reconTheme]),
-    select: () => (App.I.m.alertsUnacked, reconTheme.value),
-    builder: (context) {
-      final m = App.I.m;
-      return Container(
-        width: width,
-        decoration: _navGround(rail: true),
-        child: SafeArea(
-          right: false,
-          child: Column(
-            children: [
-              Expanded(
-                child: SingleChildScrollView(
-                  child: Column(
-                    children: [
-                      const SizedBox(height: 8),
-                      for (var i = 0; i < tabs.length; i++)
-                        _railCell(
-                          label: tabs[i].label,
-                          lit: tab == i,
-                          tip: '${tabs[i].label}   ${deskKey('${i + 1}')}',
-                          onTap: () => onTap(i),
-                          icon: (c) => Icon(tab == i ? tabs[i].on : tabs[i].icon, size: _railIcon, color: c),
-                        ),
-                    ],
-                  ),
+  Widget build(BuildContext context) => SelectBuilder<int>(
+    listenable: reconTheme,
+    select: () => reconTheme.value,
+    builder: (context) => Container(
+      width: width,
+      decoration: _navGround(rail: true),
+      child: SafeArea(
+        right: false,
+        child: Column(
+          children: [
+            Expanded(
+              child: SingleChildScrollView(
+                child: Column(
+                  children: [
+                    const SizedBox(height: 8),
+                    for (var i = 0; i < tabs.length; i++)
+                      _railCell(
+                        label: tabs[i].label,
+                        lit: tab == i,
+                        tip: '${tabs[i].label}   ${deskKey('${i + 1}')}',
+                        onTap: () => onTap(i),
+                        icon: (c) => Icon(tab == i ? tabs[i].on : tabs[i].icon, size: _railIcon, color: c),
+                      ),
+                  ],
                 ),
               ),
-              Container(height: 1, margin: const EdgeInsets.symmetric(horizontal: 14), color: C.line),
-              _railCell(
-                label: 'Alerts',
-                lit: false,
-                tip: 'Alerts',
-                onTap: () => openAlerts(context),
-                badge: m.alertsUnacked > 0 ? _Badge(m.alertsUnacked, C.hot) : null,
-                icon: (c) => Icon(m.alertsUnacked > 0 ? PhF.bellRinging : Ph.bell, size: _railIcon, color: m.alertsUnacked > 0 ? C.hot : c),
-              ),
-              const SizedBox(height: 6),
-            ],
-          ),
+            ),
+          ],
         ),
-      );
-    },
+      ),
+    ),
   );
 }
 
@@ -1745,7 +1686,6 @@ Widget _railCell({
   required VoidCallback onTap,
   required Widget Function(Color c) icon,
   String? tip,
-  Widget? badge,
   bool off = false,
 }) {
   final cell = InkWell(
@@ -1768,13 +1708,7 @@ Widget _railCell({
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                Stack(
-                  clipBehavior: Clip.none,
-                  children: [
-                    SizedBox(width: _railIcon, height: _railIcon, child: Center(child: icon(off ? C.off : (lit ? C.accent : C.muted)))),
-                    if (badge != null) Positioned(right: -12, top: -6, child: badge),
-                  ],
-                ),
+                SizedBox(width: _railIcon, height: _railIcon, child: Center(child: icon(off ? C.off : (lit ? C.accent : C.muted)))),
                 const SizedBox(height: 3),
                 SizedBox(
                   width: _SideRail.width - 10,
