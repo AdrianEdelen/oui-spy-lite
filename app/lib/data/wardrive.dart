@@ -45,6 +45,8 @@ import 'package:sqflite/sqflite.dart';
 
 import '../views/map_edit.dart' show locationAllowed, locationOk, phonePosition;
 import '../views/map_glide.dart' show fixMotion, liveLocation;
+import 'exp_flags.dart';
+import 'gps_drift_filter.dart';
 import 'gps_keep.dart';
 import 'gps_guard.dart';
 import 'backend.dart';
@@ -732,6 +734,12 @@ class Wardrive extends ChangeNotifier {
   /// The board's own GPS (a Recon, a GPS node: its `GPS {..}` lines) and when; it wins over
   /// the phone's while fresh.
   final _boardGuard = GpsGuard(), _oneShotGuard = GpsGuard();
+  final GpsDriftFilter? _phoneDrift = ExpFlags.gpsDriftFilter
+      ? GpsDriftFilter()
+      : null;
+  final GpsDriftFilter? _fixDrift = ExpFlags.gpsDriftFilter
+      ? GpsDriftFilter()
+      : null;
   bool _lostBoard=false;
   WdFix? boardFix;
   double boardTs = 0;
@@ -918,7 +926,12 @@ class Wardrive extends ChangeNotifier {
 
   static Future<WdFix?> _phoneFix() async {
     final p = await phonePosition();
-    return p == null ? null : WdFix(p.latitude, p.longitude, p.accuracy);
+    if (p == null) return null;
+    if (ExpFlags.gpsDriftFilter) {
+      final (mps, crs) = fixMotion(p);
+      return WdFix(p.latitude, p.longitude, p.accuracy, mps, crs);
+    }
+    return WdFix(p.latitude, p.longitude, p.accuracy);
   }
 
   double _now() => clockNow();
@@ -1075,8 +1088,30 @@ class Wardrive extends ChangeNotifier {
     _locating = true;
     try {
       final f = await locate();
-      if (f != null && !_boardWins && phoneAllowed() && _oneShotGuard.take(f.lat, f.lon, _now(), f.acc, null)) {
-        _gotFix(inFrame(f, board: false));
+      if (f != null && !_boardWins && phoneAllowed()) {
+        if (ExpFlags.gpsDriftFilter && _phoneDrift != null) {
+          final res = _phoneDrift.filter(
+            GpsSample(
+              lat: f.lat,
+              lon: f.lon,
+              t: _now(),
+              acc: f.acc ?? 20.0,
+              speed: f.mps,
+              heading: f.crs,
+            ),
+          );
+          if (res != null) {
+            final out = WdFix(res.lat, res.lon, res.acc, res.speed, res.heading);
+            _gotFix(
+              inFrame(out, board: false),
+              stabilized: true,
+              driftState: res.state,
+              driftHeld: res.held,
+            );
+          }
+        } else if (_oneShotGuard.take(f.lat, f.lon, _now(), f.acc, null)) {
+          _gotFix(inFrame(f, board: false));
+        }
       }
     } catch (_) {
     } finally {
@@ -1124,7 +1159,11 @@ class Wardrive extends ChangeNotifier {
     }
     _gpsLater?.cancel();
     _gpsLater = null;
-    _follow = GpsKeep(liveLocation, name: 'wardrive', (p) {
+    _follow = GpsKeep(
+      liveLocation,
+      name: 'wardrive',
+      driftFilter: ExpFlags.gpsDriftFilter ? _phoneDrift : null,
+      (p) {
       final (mps, crs) = fixMotion(p);
       // timed when the GPS took it, not when the stream handed it over
       final now = _now();
@@ -1137,7 +1176,19 @@ class Wardrive extends ChangeNotifier {
         _phFix = f;
         _phAt = at;
       }
-      if (!_boardWins && phoneAllowed()) _gotFix(inFrame(f, board: false), at: at);
+      if (!_boardWins && phoneAllowed()) {
+        if (ExpFlags.gpsDriftFilter) {
+          _gotFix(
+            inFrame(f, board: false),
+            at: at,
+            stabilized: true,
+            driftState: _phoneDrift?.state,
+            driftHeld: _phoneDrift?.lastHeld ?? false,
+          );
+        } else {
+          _gotFix(inFrame(f, board: false), at: at);
+        }
+      }
     });
   }
 
@@ -1248,7 +1299,14 @@ class Wardrive extends ChangeNotifier {
   @visibleForTesting
   void gotFixAt(WdFix f, double t) => _gotFix(f, at: t);
 
-  bool _gotFix(WdFix raw, {bool board = false, double? at}) {
+  bool _gotFix(
+    WdFix raw, {
+    bool board = false,
+    double? at,
+    bool stabilized = false, // exp-only: gpsDriftFilter
+    GpsMotionState? driftState,
+    bool driftHeld = false,
+  }) {
     final t = at ?? (board ? boardTs : _now());
     if (oneDrive()) checkIdle(); // a radio that slept: this place is not yesterday's drive's
     final acc = raw.acc;
@@ -1263,7 +1321,37 @@ class Wardrive extends ChangeNotifier {
     // few seconds, and the filter left you out there for half a minute, beside the networks placed
     // by the same receiver. A receiver has its own filter, and what is left of its error is a slow
     // drift, not a jump each second: no averaging takes that away.
-    final f = fix == null || t >= fixTs ? _standing(raw) : raw;
+    late final WdFix f;
+    GpsMotionState? motionState = driftState;
+    var wasHeld = driftHeld;
+    if (ExpFlags.gpsDriftFilter) {
+      if (!stabilized && (fix == null || t >= fixTs) && _fixDrift != null) {
+        final res = _fixDrift.filter(
+          GpsSample(
+            lat: raw.lat,
+            lon: raw.lon,
+            t: t,
+            acc: raw.acc ?? 20.0,
+            speed: raw.mps,
+            heading: raw.crs,
+          ),
+        );
+        if (res == null) return false;
+        f = WdFix(
+          res.lat,
+          res.lon,
+          raw.acc == null && !res.held ? null : res.acc,
+          res.speed,
+          res.heading,
+        );
+        motionState = res.state;
+        wasHeld = res.held;
+      } else {
+        f = raw;
+      }
+    } else {
+      f = fix == null || t >= fixTs ? _standing(raw) : raw;
+    }
     _addHist(t, f);
     // an older fix than the one held (a board's, come late after a link stall): its place kept for
     // the lines heard then, but the current fix and the trail stay with the newer one (it zigzagged
@@ -1287,7 +1375,18 @@ class Wardrive extends ChangeNotifier {
       _trailRun = run;
     }
     final l = trail.isEmpty ? null : trail.last;
-    if (!paused && (l == null || Geolocator.distanceBetween(l.lat, l.lon, f.lat, f.lon) >= 5)) {
+    final addTrail = ExpFlags.gpsDriftFilter
+        ? shouldAppendTrailPoint(
+            lastLat: l?.lat,
+            lastLon: l?.lon,
+            lat: f.lat,
+            lon: f.lon,
+            acc: f.acc,
+            state: motionState,
+            held: wasHeld,
+          )
+        : (l == null || Geolocator.distanceBetween(l.lat, l.lon, f.lat, f.lon) >= 5);
+    if (!paused && addTrail) {
       trail.add(f);
       trailTs.add(t);
       if (run != null && _db != null) {

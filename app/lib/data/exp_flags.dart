@@ -40,4 +40,8 @@ abstract final class ExpFlags {
   /// Hide the redundant top-bar and side-rail Alerts bell buttons (alerts live
   /// inline on the default Track -> Alerts view and via `_AlertBanner`).
   static const bool hideHeaderAlertsBell = isExperimentalBuild;
+
+  /// Accuracy-aware stationary GPS drift filter and trail-recording gate to
+  /// suppress indoor/multipath position bouncing without adding motion lag.
+  static const bool gpsDriftFilter = isExperimentalBuild;
 }

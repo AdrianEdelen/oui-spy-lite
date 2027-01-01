@@ -27,6 +27,8 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
 import 'package:geolocator/geolocator.dart';
+import 'exp_flags.dart';
+import 'gps_drift_filter.dart';
 import 'steady.dart';
 import 'gps_guard.dart';
 
@@ -105,10 +107,14 @@ class GpsKeep {
     void Function(bool off)? onOff,
     Duration quiet = const Duration(seconds: 6),
     Duration every = const Duration(seconds: 2),
+    GpsDriftFilter? driftFilter, // exp-only: gpsDriftFilter
   }) : _onError = onError,
        _onOff = onOff,
        _quietFirst = quiet,
-       _quiet = quiet {
+       _quiet = quiet,
+       _drift = ExpFlags.gpsDriftFilter
+           ? (driftFilter ?? GpsDriftFilter())
+           : null {
     _start();
     try {
       _life = AppLifecycleListener(onResume: () => again('the screen is back'));
@@ -144,6 +150,7 @@ class GpsKeep {
   Duration _quiet;
   DateTime? _lastSample;
   final _guard=GpsGuard();
+  final GpsDriftFilter? _drift; // exp-only: gpsDriftFilter
 
   /// The phone's location is off: nothing is asked for until it is on.
   bool get off => _off;
@@ -198,14 +205,52 @@ class GpsKeep {
               (fix.latitude == 0 && fix.longitude == 0)) {
             return;
           }
-          if (!_guard.take(fix.latitude, fix.longitude, fix.timestamp.millisecondsSinceEpoch / 1000,
-              fix.accuracy, fix.speed.isFinite && fix.speed >= 0 ? fix.speed : null)) {
-            return;
+          Position out = fix;
+          if (ExpFlags.gpsDriftFilter && _drift != null) {
+            final res = _drift.filter(
+              GpsSample(
+                lat: fix.latitude,
+                lon: fix.longitude,
+                t: fix.timestamp.millisecondsSinceEpoch / 1000,
+                acc: fix.accuracy,
+                speed: fix.speed.isFinite && fix.speed >= 0 ? fix.speed : null,
+                speedAcc: fix.speedAccuracy.isFinite && fix.speedAccuracy > 0
+                    ? fix.speedAccuracy
+                    : null,
+                heading: fix.heading.isFinite &&
+                        fix.heading >= 0 &&
+                        !(fix.heading == 0 && !(fix.headingAccuracy > 0))
+                    ? fix.heading
+                    : null,
+              ),
+            );
+            if (res == null) return;
+            if (res.held || res.state == GpsMotionState.anchored) {
+              out = Position(
+                latitude: res.lat,
+                longitude: res.lon,
+                timestamp: fix.timestamp,
+                accuracy: res.acc,
+                altitude: fix.altitude,
+                altitudeAccuracy: fix.altitudeAccuracy,
+                heading: 0.0,
+                headingAccuracy: 0.0,
+                speed: 0.0,
+                speedAccuracy: fix.speedAccuracy,
+                floor: fix.floor,
+                isMocked: fix.isMocked,
+              );
+            }
+          } else {
+            if (!_guard.take(fix.latitude, fix.longitude, fix.timestamp.millisecondsSinceEpoch / 1000,
+                fix.accuracy, fix.speed.isFinite && fix.speed >= 0 ? fix.speed : null)) {
+              return;
+            }
           }
           _lastSample = p.timestamp;
           _since = received;
           _quiet = _quietFirst;
-          _onFix(fix);
+          _onFix(ExpFlags.gpsDriftFilter ? out : fix);
         },
         onError: (Object e) {
           if (e is LocationServiceDisabledException) _refused(e);

@@ -8,6 +8,7 @@ void main() {
     expect(ExpFlags.customAlertTones, isExperimentalBuild);
     expect(ExpFlags.inAppUpdater, isExperimentalBuild);
     expect(ExpFlags.hideHeaderAlertsBell, isExperimentalBuild);
+    expect(ExpFlags.gpsDriftFilter, isExperimentalBuild);
 
     if (!isExperimentalBuild) {
       expect(ExpFlags.enabled, isFalse);
@@ -15,6 +16,7 @@ void main() {
       expect(ExpFlags.customAlertTones, isFalse);
       expect(ExpFlags.inAppUpdater, isFalse);
       expect(ExpFlags.hideHeaderAlertsBell, isFalse);
+      expect(ExpFlags.gpsDriftFilter, isFalse);
     }
 
     // RC builds must always pass APP_CHANNEL=stable so experimental flags remain off.
@@ -25,6 +27,7 @@ void main() {
       expect(ExpFlags.customAlertTones, isFalse);
       expect(ExpFlags.inAppUpdater, isFalse);
       expect(ExpFlags.hideHeaderAlertsBell, isFalse);
+      expect(ExpFlags.gpsDriftFilter, isFalse);
     }
   });
 }
