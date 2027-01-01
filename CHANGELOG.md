@@ -2,6 +2,13 @@
 
 All notable modifications in **OUI-SPY Lite** (GPLv3 derivative of `colonelpanichacks/oui-spy-recon` `0.2.359` and `colonelpanichacks/oui-spy-recon-blue`).
 
+## v2027.1.0 (2027-01-01)
+
+### Changed
+- **First CalVer Stable baseline (`2027.1.0+20270100`):** Switched versioning from SemVer to single-source CalVer (`vYYYY.M.MICRO`, Android `versionCode = YYYYMM * 100 + MICRO`) aligning Git tags, `app/pubspec.yaml`, Android `versionName`/`versionCode`, and `app/lib/data/updater.dart` 1:1.
+- **Preserved Stable behavior:** Retains the solidified `v0.3.0` Stable Android app (`com.ouispy.lite`) and ESP32-S3 firmware (`[env:ouispy]`) behavior with all in-progress experimental features compiled out at build time.
+- **Single-branch trunk & Experimental channel:** Standardized development on `main` with zero-cost compile-time flags (`ExpFlags` / `OUISPY_EXP_*`), dual-mode CI gates, and rolling `experimental` pre-releases (`com.ouispy.lite.experimental`, `[env:ouispy_experimental]`).
+
 ## v0.3.0 (2027-01-01)
 
 ### Changed
