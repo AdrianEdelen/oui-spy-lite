@@ -20,11 +20,13 @@ permissions:
   contents: write
 
 jobs:
-  firmware:
-    name: Build & Validate Firmware
+  release:
+    name: Build & Publish Release
     runs-on: ubuntu-latest
-    outputs:
-      tag: ${{ steps.meta.outputs.tag }}
+    env:
+      CCACHE_MAXSIZE: '256M'
+      CCACHE_COMPRESS: '1'
+      CCACHE_NOHASHDIR: '1'
     steps:
       - uses: actions/checkout@v4
         with:
@@ -57,38 +59,41 @@ jobs:
           restore-keys: |
             pio-${{ runner.os }}-
 
+      - name: Cache PlatformIO libdeps
+        uses: actions/cache@v4
+        with:
+          path: firmware/ouispy/.pio/libdeps
+          key: pio-libdeps-${{ runner.os }}-${{ hashFiles('firmware/common.ini', 'firmware/ouispy/platformio.ini') }}
+          restore-keys: |
+            pio-libdeps-${{ runner.os }}-
+
+      - name: Restore ccache
+        id: ccache_restore
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/.ccache
+          key: pio-ccache-${{ runner.os }}-${{ hashFiles('firmware/common.ini', 'firmware/ouispy/platformio.ini') }}-${{ github.sha }}
+          restore-keys: |
+            pio-ccache-${{ runner.os }}-${{ hashFiles('firmware/common.ini', 'firmware/ouispy/platformio.ini') }}-
+            pio-ccache-${{ runner.os }}-
+
+      - name: Ensure ccache is installed
+        run: command -v ccache >/dev/null 2>&1 || (sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends ccache)
+
       - name: Install PlatformIO
         run: pip install --upgrade platformio
 
       - name: Check alert catalog consistency
         run: python3 tools/gen_alert_catalog.py --check
 
-      - name: Run firmware host unit tests
-        working-directory: firmware
-        run: |
-          g++ -std=gnu++17 -O1 -Wall -Wextra -DOUISPY_EXPERIMENTAL=0 \
-            -I test/host/buzz_stub -I lib/oui_mesh/src \
-            test/host/rb_buzz_lite_test.cpp -o /tmp/rb_buzz_lite_test
-          /tmp/rb_buzz_lite_test
-
-          g++ -std=gnu++17 -O1 -Wall -Wextra \
-            -I lib/oui_mesh/src \
-            test/host/fw_codec_test.cpp -o /tmp/fw_codec_test
-          /tmp/fw_codec_test
-
-          OUT="/tmp/mesh_ota_stable"
-          rm -rf "$OUT" && mkdir -p "$OUT"
-          OTA_F="-std=gnu++17 -O1 -g -Wall -Wno-unused-function -Wno-format-truncation -Wno-unknown-warning-option -DOUISPY_EXPERIMENTAL=0 -I test/host/ota_stubs -I test/host/stubs -I lib/oui_mesh/src -I lib/recon_link/src"
-          g++ $OTA_F -DMESH_OTA_SIDE=home -c test/host/mesh_ota_test.cpp -o "$OUT/home.o"
-          g++ $OTA_F -DMESH_OTA_SIDE=node -c test/host/mesh_ota_test.cpp -o "$OUT/node.o"
-          g++ $OTA_F -DMESH_OTA_SIDE=node2 -c test/host/mesh_ota_test.cpp -o "$OUT/node2.o"
-          g++ $OTA_F -c test/host/mesh_ota_test.cpp -o "$OUT/main.o"
-          g++ "$OUT/home.o" "$OUT/node.o" "$OUT/node2.o" "$OUT/main.o" -o "$OUT/mesh_ota_test"
-          "$OUT/mesh_ota_test"
+      - name: Run firmware host unit tests (Stable)
+        run: bash tools/run_host_tests.sh --mode stable
 
       - name: Build ouispy firmware
         working-directory: firmware/ouispy
-        run: pio run -e ouispy
+        run: |
+          pio run -e ouispy
+          ccache -s || true
 
       - name: Sync firmware into app assets and dist/
         env:
@@ -101,47 +106,33 @@ jobs:
             python3 tools/test_ouispy_doctor.py
           fi
 
-      - name: Upload firmware bundle
-        uses: actions/upload-artifact@v4
+      - name: Save ccache
+        if: github.ref == 'refs/heads/main' && steps.ccache_restore.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
         with:
-          name: firmware-bundle
-          if-no-files-found: error
-          retention-days: 1
-          path: |
-            dist/ouispyblue-lite.bin
-            dist/firmware-manifest.json
-            app/assets/firmware/ouispyblue.bin
-            app/assets/firmware/manifest.json
-
-  release:
-    name: Build APKs & Publish Release
-    needs: firmware
-    runs-on: ubuntu-latest
-    steps:
-      - name: Free runner disk space
-        run: |
-          df -h
-          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup /usr/local/share/boost /usr/local/lib/android/sdk/ndk /opt/hostedtoolcache/CodeQL
-          df -h
-
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.ref != '' && inputs.ref || github.ref }}
-
-      - name: Download firmware bundle
-        uses: actions/download-artifact@v4
-        with:
-          name: firmware-bundle
-          path: .
+          path: ~/.ccache
+          key: pio-ccache-${{ runner.os }}-${{ hashFiles('firmware/common.ini', 'firmware/ouispy/platformio.ini') }}-${{ github.sha }}
 
       - name: Verify firmware artifact paths
         run: |
           ls -la dist/ouispyblue-lite.bin dist/firmware-manifest.json app/assets/firmware/ouispyblue.bin app/assets/firmware/manifest.json
 
+      - name: Ensure sufficient runner disk space
+        run: |
+          AVAIL_GB="$(df -BG --output=avail / | tail -n 1 | tr -dc '0-9')"
+          echo "Available disk space on /: ${AVAIL_GB}G"
+          if [ "${AVAIL_GB:-0}" -lt 25 ]; then
+            echo "Low disk space (<25G); pruning non-Android toolchains (preserving NDK/CMake)."
+            sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup /usr/local/share/boost /opt/hostedtoolcache/CodeQL
+            df -h /
+          fi
+
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '21'
+
+      - uses: gradle/actions/setup-gradle@v4
 
       - uses: subosito/flutter-action@v2
         with:
@@ -164,7 +155,7 @@ jobs:
 
       - name: Run Flutter tests
         working-directory: app
-        run: flutter test
+        run: flutter test --no-pub -j "$(nproc)"
 
       - name: Configure optional Android release keystore
         env:
@@ -191,7 +182,7 @@ jobs:
 
       - name: Derive release version from tag
         env:
-          TAG: ${{ needs.firmware.outputs.tag }}
+          TAG: ${{ steps.meta.outputs.tag }}
         run: |
           if [[ "$TAG" =~ ^v([0-9]{4})\.([1-9]|1[0-2])\.([0-9]{1,2})-rc\.([1-9][0-9]*)$ ]]; then
             YYYY="${BASH_REMATCH[1]}"
@@ -243,8 +234,12 @@ jobs:
 
       - name: Build split-per-ABI release APKs
         working-directory: app
+        env:
+          GRADLE_OPTS: -Dorg.gradle.vfs.watch=false
         run: |
           flutter build apk --release --split-per-abi \
+            --target-platform android-arm64,android-arm \
+            --no-pub \
             --dart-define=APP_CHANNEL=stable \
             --dart-define=APP_RC="$APP_RC" \
             --dart-define=APP_VERSION="$APP_VERSION_NAME" \
@@ -252,8 +247,12 @@ jobs:
 
       - name: Build universal release APK
         working-directory: app
+        env:
+          GRADLE_OPTS: -Dorg.gradle.vfs.watch=false
         run: |
           flutter build apk --release \
+            --target-platform android-arm64,android-arm \
+            --no-pub \
             --dart-define=APP_CHANNEL=stable \
             --dart-define=APP_RC="$APP_RC" \
             --dart-define=APP_VERSION="$APP_VERSION_NAME" \
@@ -261,7 +260,7 @@ jobs:
 
       - name: Collect release artifacts, generate app-manifest.json, and write SHA256SUMS.txt
         env:
-          TAG: ${{ needs.firmware.outputs.tag }}
+          TAG: ${{ steps.meta.outputs.tag }}
         run: |
           cp app/build/app/outputs/flutter-apk/app-arm64-v8a-release.apk "dist/${APK_PREFIX}-arm64.apk"
           cp app/build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk "dist/${APK_PREFIX}-armv7.apk"
@@ -298,7 +297,7 @@ jobs:
       - name: Publish GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAG: ${{ needs.firmware.outputs.tag }}
+          TAG: ${{ steps.meta.outputs.tag }}
         run: |
           ASSETS=(
             "dist/${APK_PREFIX}-arm64.apk"
