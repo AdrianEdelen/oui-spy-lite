@@ -27,6 +27,8 @@
 // confirmed, then a crawl. In this model the sender of then did the same with 32 % of frames lost on the
 // way out and about 90 % on the way back: 480-535 s, and in half the runs "target went silent" after the
 // node had the whole image (its DONE lost). The checks below hold the sender of now to its times there.
+#include "ouispy_exp.h"
+
 #ifdef MESH_OTA_SIDE
 // ------------------------------------------------------------------ one end: mesh_ota.cpp in a namespace
 #include <Arduino.h>
@@ -99,6 +101,7 @@ uint16_t otaOfferPayload(const uint8_t[3], uint8_t *);
 void otaSendBegin(const uint8_t[3], uint16_t);
 bool otaOffering();
 void otaSendAbort();
+bool otaStageReceiving();
 void otaPrintStatus();
 void meshOtaTick();
 bool meshOtaBusy();
@@ -1292,6 +1295,72 @@ int main(int argc, char **argv)
           "fwbegin mid-send: the home \"%s\", the node \"%s\"", r.restageHome.c_str(), r.restageNode.c_str());
     CHECK(r.state == "done" && r.imageOk && r.homeImageOk, "fwbegin mid-send: %s %s, slots %d %d", r.state.c_str(), r.err.c_str(),
           r.homeImageOk, r.imageOk);
+
+    // 19. Fast staging status fields ("fast":1, "b64":4096), otaStageReceiving() lifecycle
+    // (begin/data/end and abort), and 4096-byte otaStageData chunks end-to-end.
+    {
+        g_cur = 0;
+        g_c5 = false;
+        g_homeLines.clear();
+        B[0] = Board();
+        B[0].part = {"app1", 0x330000, 0, 0x210000};
+        B[0].run = {"app0", 0x330000, 0, 0x10000};
+        B[0].flash.assign(0x330000, 0xA5);
+        B[0].prog.assign(0x330000, 1);
+        B[0].psram = 8 << 20;
+        B[0].released = 0;
+        std::vector<uint8_t> img(10000);
+        for (size_t i = 0; i < img.size(); i++) img[i] = (uint8_t)((i * 13 + 7) & 0xFF);
+        img[0] = 0x55;
+        uint8_t sha[32];
+        mbedtls_sha256(img.data(), img.size(), sha, 0);
+        String err;
+
+        CHECK(!home::otaStageReceiving(), "otaStageReceiving false before begin");
+        bool ok = home::otaStageBegin((uint32_t)img.size(), sha, err);
+#if OUISPY_EXP_FAST_USB_FLASH
+        CHECK(ok && home::otaStageReceiving(), "otaStageReceiving true after begin: %s", err.c_str());
+        ok = home::otaStageData(0, img.data(), 4096, err);
+        CHECK(ok && home::otaStageReceiving(), "otaStageReceiving true after 4096 B chunk: %s", err.c_str());
+        home::otaSendAbort();
+        CHECK(!home::otaStageReceiving(), "otaStageReceiving false after abort");
+
+        // Full 4096 B chunk staging end-to-end
+        ok = home::otaStageBegin((uint32_t)img.size(), sha, err);
+        for (uint32_t off = 0; ok && off < img.size(); off += 4096) {
+            uint16_t n = (uint16_t)std::min<uint32_t>(4096, img.size() - off);
+            ok = home::otaStageData(off, img.data() + off, n, err);
+        }
+        CHECK(ok && home::otaStageReceiving(), "4096 B chunks staged: %s", err.c_str());
+        ok = ok && home::otaStageEnd(err);
+        CHECK(ok && !home::otaStageReceiving(), "otaStageReceiving false after end: %s", err.c_str());
+        CHECK(memcmp(B[0].flash.data(), img.data(), img.size()) == 0, "4096 B staged image matches flash byte-for-byte");
+
+        g_homeLines.clear();
+        home::otaPrintStatus();
+        long fast = -1, b64 = -1;
+        for (const std::string &l : g_homeLines) {
+            if (jsonStr(l, "state") == "idle") {
+                fast = jsonInt(l, "fast");
+                b64 = jsonInt(l, "b64");
+            }
+        }
+        CHECK(fast == 1 && b64 == 4096, "fwstatus advertises fast=%ld b64=%ld", fast, b64);
+#else
+        CHECK(ok && !home::otaStageReceiving(), "otaStageReceiving false when OUISPY_EXP_FAST_USB_FLASH=0");
+        home::otaSendAbort();
+        g_homeLines.clear();
+        home::otaPrintStatus();
+        bool sawFast = false, sawB64 = false;
+        for (const std::string &l : g_homeLines) {
+            if (jsonStr(l, "state") == "idle") {
+                sawFast = l.find("\"fast\"") != std::string::npos;
+                sawB64 = l.find("\"b64\"") != std::string::npos;
+            }
+        }
+        CHECK(!sawFast && !sawB64, "fwstatus omits fast/b64 when OUISPY_EXP_FAST_USB_FLASH=0");
+#endif
+    }
 
     if (g_fail) {
         printf("%d of %d checks failed\n", g_fail, g_checks);

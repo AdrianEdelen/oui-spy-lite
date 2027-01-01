@@ -2986,7 +2986,7 @@ void setup() {
 }
 
 void loop() {
-#if defined(BOARD_OUISPY_RECON) && !defined(BOARD_OUISPY_XIAO)
+#if defined(BOARD_OUISPY_RECON) && (!defined(BOARD_OUISPY_XIAO) || OUISPY_EXP_FAST_USB_FLASH)
     // The Recon calls this from its screen's loop every pass (ModeManager::tick): at most every 20 ms, as
     // the delay(20) paces it elsewhere, without holding that loop for the 20 ms (every screen waited on it)
     static unsigned long s_loopNext = 0;
@@ -2995,7 +2995,7 @@ void loop() {
 #endif
     serial_pump();
     web_dashboard::tick();
-#if !(defined(BOARD_OUISPY_RECON) && !defined(BOARD_OUISPY_XIAO))
+#if !(defined(BOARD_OUISPY_RECON) && (!defined(BOARD_OUISPY_XIAO) || OUISPY_EXP_FAST_USB_FLASH))
     delay(20);
 #endif
 }

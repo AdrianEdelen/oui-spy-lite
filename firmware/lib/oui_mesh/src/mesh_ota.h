@@ -40,7 +40,10 @@ bool otaStaged(uint32_t& size);
 const char* otaSlotTake();          // nullptr: taken. Else why not, for the screen
 void otaSlotGive();
 #endif
+#define OTA_STAGE_B64_MAX 4096      // max decoded bytes per fwdata64 line
 bool otaStaging();                  // a console upload is going on (or ended within 30 s)
+bool otaStageReceiving();           // true strictly while fwbegin..fwend is open (within 60 s inactivity)
+void otaStageTick();                // drop abandoned staging upload after 60 s even if mesh is off
 // Builds the signed offer payload for a target; the caller sends it.
 uint16_t otaOfferPayload(const uint8_t target[3], uint8_t* out);
 void otaSendBegin(const uint8_t target[3], uint16_t session);

@@ -12,6 +12,7 @@
 #include <esp_heap_caps.h>
 
 #include "shell.h"
+#include "ouispy_exp.h"
 #include "rb_crash.h"
 #include "app_stick.h"
 #include "car_mode.h"
@@ -55,10 +56,13 @@ void setup(void)
     /* Room for the FPV passthrough (fpv stream 1) between console lines;
      * must be set before the first begin (the modes call begin again). */
     Serial.setTxBufferSize(32768);   /* two whole frames (about 12 KB each at the link's rate) */
-    /* A firmware upload line (fwdata) is about 1 KB: with the default 256 B
-     * receive buffer any pause in the shell loop cut lines, and the upload
-     * stopped there (staging takes offsets strictly in order). */
+    /* A firmware upload line (fwdata64) is up to ~5.5 KB when fast USB flash is enabled;
+     * legacy fwdata lines are ~1 KB. */
+#if OUISPY_EXP_FAST_USB_FLASH
+    Serial.setRxBufferSize(8192);
+#else
     Serial.setRxBufferSize(4096);
+#endif
     Serial.begin(115200);
     /* Plugged into a computer that isn't reading the port, every write waited out
      * the TX timeout once the buffer filled, and the whole shell crawled: the

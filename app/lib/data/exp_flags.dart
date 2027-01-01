@@ -19,4 +19,8 @@ const bool isExperimentalBuild = appBuildChannel == 'experimental';
 /// - To discard an experiment: delete the flag and its guarded code (or revert the PR).
 abstract final class ExpFlags {
   static const bool enabled = isExperimentalBuild;
+
+  /// Faster USB/BLE firmware flashing (`fwdata64` 4 KB Base64 chunks, legacy mode pause,
+  /// and faster reconnect polling during self-update).
+  static const bool fastUsbFlash = isExperimentalBuild;
 }

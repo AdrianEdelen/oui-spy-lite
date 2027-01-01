@@ -16,6 +16,7 @@
 // they get external linkage. Re-inclusions inside the namespace are no-ops
 // thanks to header guards.
 #include <Arduino.h>
+#include "ouispy_exp.h"
 #include <WiFi.h>
 #include <esp_wifi.h>
 #include <esp_timer.h>

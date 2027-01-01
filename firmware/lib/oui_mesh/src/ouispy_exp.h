@@ -20,3 +20,9 @@
 #ifndef OUISPY_EXPERIMENTAL
 #define OUISPY_EXPERIMENTAL 0
 #endif
+
+/* Faster USB/BLE firmware staging: fwdata64 (4 KB Base64 chunks), non-blocking XIAO mode
+ * loops, mode-tick pause during active OTA upload, and 8 KB USB RX buffer. */
+#ifndef OUISPY_EXP_FAST_USB_FLASH
+#define OUISPY_EXP_FAST_USB_FLASH OUISPY_EXPERIMENTAL
+#endif

@@ -88,6 +88,21 @@ jobs:
             test/host/rb_buzz_lite_test.cpp -o /tmp/rb_buzz_lite_test_exp
           /tmp/rb_buzz_lite_test_exp
 
+          g++ -std=gnu++17 -O1 -Wall -Wextra \
+            -I lib/oui_mesh/src \
+            test/host/fw_codec_test.cpp -o /tmp/fw_codec_test
+          /tmp/fw_codec_test
+
+          OUT="/tmp/mesh_ota_exp"
+          rm -rf "$OUT" && mkdir -p "$OUT"
+          OTA_F="-std=gnu++17 -O1 -g -Wall -Wno-unused-function -Wno-format-truncation -Wno-unknown-warning-option -DOUISPY_EXPERIMENTAL=1 -I test/host/ota_stubs -I test/host/stubs -I lib/oui_mesh/src -I lib/recon_link/src"
+          g++ $OTA_F -DMESH_OTA_SIDE=home -c test/host/mesh_ota_test.cpp -o "$OUT/home.o"
+          g++ $OTA_F -DMESH_OTA_SIDE=node -c test/host/mesh_ota_test.cpp -o "$OUT/node.o"
+          g++ $OTA_F -DMESH_OTA_SIDE=node2 -c test/host/mesh_ota_test.cpp -o "$OUT/node2.o"
+          g++ $OTA_F -c test/host/mesh_ota_test.cpp -o "$OUT/main.o"
+          g++ "$OUT/home.o" "$OUT/node.o" "$OUT/node2.o" "$OUT/main.o" -o "$OUT/mesh_ota_test"
+          "$OUT/mesh_ota_test"
+
       - name: Build ouispy experimental firmware
         working-directory: firmware/ouispy
         run: pio run -e ouispy_experimental
