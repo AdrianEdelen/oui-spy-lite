@@ -6,9 +6,11 @@
  * that mode's code.
  */
 #pragma once
+#include "ouispy_exp.h"
 
 #ifdef RB_ALL_MODES
 #define RB_MODE_DETECTOR  1
+#if !OUISPY_EXP_DETECTOR_ONLY
 #define RB_MODE_FOXHUNTER 1
 #define RB_MODE_FLOCKYOU  1
 #define RB_MODE_PCAP      1
@@ -16,6 +18,7 @@
 #define RB_MODE_BLESNIFF  1
 #define RB_MODE_AXEOFF    1
 #define RB_MODE_MESHNODE  1
+#endif
 #endif
 
 #ifndef RB_MODE_DETECTOR

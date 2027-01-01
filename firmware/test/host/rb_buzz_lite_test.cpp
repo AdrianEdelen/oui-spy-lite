@@ -22,6 +22,8 @@
 
 #include "ouispy_exp.h"
 static_assert(OUISPY_EXPERIMENTAL == 0 || OUISPY_EXPERIMENTAL == 1, "OUISPY_EXPERIMENTAL must be 0 or 1");
+static_assert(OUISPY_EXP_PRUNE_SERVICES == OUISPY_EXPERIMENTAL, "OUISPY_EXP_PRUNE_SERVICES must default to OUISPY_EXPERIMENTAL");
+static_assert(OUISPY_EXP_DETECTOR_ONLY == OUISPY_EXPERIMENTAL, "OUISPY_EXP_DETECTOR_ONLY must default to OUISPY_EXPERIMENTAL");
 
 /* Minimal globals required by buzz_stub headers */
 BuzzNvs g_nvs;

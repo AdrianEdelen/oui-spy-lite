@@ -51,27 +51,41 @@
 
 #include <esp_heap_caps.h>
 
+#include "ouispy_exp.h"
+#if !OUISPY_EXP_PRUNE_SERVICES
 #include "fox_probe.h"
 #include "fox_track.h"
+#endif
 #include "hl_sniff_core.h"
 #include "link_proto.h"
 #include "mesh.h"
+#if OUISPY_EXP_PRUNE_SERVICES
+#include "pkt_line.h"
+#include "rb_ble.h"
+#include "rb_out.h"
+#endif
 #include "probe_gate.h"
 #include "rb_buzz.h"
+#if !OUISPY_EXP_PRUNE_SERVICES
 #include "rb_capture.h"
+#endif
 #include "rb_hooks.h"
 #include "rb_mesh.h"
 #include "rb_modectl.h"
 #include "rb_wardrive.h"
 #include "shell.h"
 
+#if !OUISPY_EXP_PRUNE_SERVICES
 /* FOXHUNTER (mode_foxhunter.cpp): weak, so an image without the mode links. What it hunts comes
  * through fox_probe.cpp (fox_hunt_id: its target's MAC or a probe hunt's key). */
 extern bool fox_feed(const char *mac, int rssi) __attribute__((weak));
 extern bool fox_tracking(void) __attribute__((weak));
+#endif
 extern int det_preset_state(const char *name) __attribute__((weak));
 
+#if !OUISPY_EXP_PRUNE_SERVICES
 static_assert(HS_FOX_PROBE_LOST_MS == FP_LOCK_MS, "a probe hunt's channel is held as long on both boards");
+#endif
 
 #define DWELL_MS 200UL            /* on each channel of the plan (the wardrive build's sweep) */
 
@@ -91,6 +105,7 @@ static uint32_t s_pqHead, s_pqTail;                       /* waiting: [tail, hea
 static portMUX_TYPE s_pqMux = portMUX_INITIALIZER_UNLOCKED;
 static uint32_t s_probes, s_probesSent, s_probesLost;     /* `wifisniff` */
 
+#if !OUISPY_EXP_PRUNE_SERVICES
 /* FOXHUNTER's target's frames: from the Wi-Fi task (foxFrame) to the shell loop (foxTick), which
  * counts them as the hunt's signal. */
 struct FoxRx {
@@ -112,6 +127,7 @@ static hs_fox_t s_fox;            /* the hunt on this radio, either kind: its ch
 static bool s_foxWants;           /* the hunt listens on Wi-Fi now: the board sniffs for it */
 static bool s_foxAp;              /* ... but a mode's access point keeps the radio (`wifisniff`) */
 static uint32_t s_foxFrames, s_foxFed, s_foxDropped;     /* `wifisniff` (heard, dropped: the Wi-Fi task's; fed: the loop's) */
+#endif
 
 static bool s_on;                 /* our callback holds promiscuous mode */
 static uint16_t s_plan;           /* the channels, bit 0 = channel 1 */
@@ -169,7 +185,14 @@ static bool modeSniffs(void)
     return !strcmp(m, "flock-wifi") || !strcmp(m, "axeoff") || !strcmp(m, "skyspy");
 }
 
-static bool capWifi(void) { return rb_cap_on() && (rb_cap_cfg().radios & 1); }
+static bool capWifi(void)
+{
+#if !OUISPY_EXP_PRUNE_SERVICES
+    return rb_cap_on() && (rb_cap_cfg().radios & 1);
+#else
+    return false;
+#endif
+}
 
 /* From the Wi-Fi task: a probe request to offer, [hunt] one for a probe hunt's network too
  * (dropped and counted when the queue is full). */
@@ -177,10 +200,14 @@ static void pqPush(const uint8_t *sa, const uint8_t *ssid, size_t n, int8_t rssi
 {
     portENTER_CRITICAL(&s_pqMux);
     s_probes++;
+#if !OUISPY_EXP_PRUNE_SERVICES
     if (hunt) s_foxFrames++;
+#endif
     if (s_pqHead - s_pqTail >= PQ_N) {
         s_probesLost++;
+#if !OUISPY_EXP_PRUNE_SERVICES
         if (hunt) s_foxDropped++;
+#endif
     } else {
         Probe &p = s_pq[s_pqHead % PQ_N];
         memcpy(p.sa, sa, 6);
@@ -203,6 +230,32 @@ static bool pqPop(Probe &o)
     return any;
 }
 
+#if OUISPY_EXP_PRUNE_SERVICES
+static ProbeGateSlot *s_pg;
+
+static bool rb_probe_recent(const uint8_t sa[6], const uint8_t *ssid, size_t n)
+{
+    const ProbeGateSlot *t = s_pg;
+    return t && pg_state(t, pg_key(sa, ssid, n), millis()) == PG_RECENT;
+}
+
+static bool rb_probe_offer(const uint8_t sa[6], const uint8_t *ssid, size_t n, int8_t rssi, uint8_t ch)
+{
+    if (!s_pg) s_pg = (ProbeGateSlot *)heap_caps_calloc(PG_SLOTS, sizeof(ProbeGateSlot), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (!s_pg) return false;
+    uint32_t key = pg_key(sa, ssid, n), now = millis();
+    if (!pg_due(s_pg, key, now, rb_ble_queued())) return false;
+    char line[160], a[18], ss[70] = "";
+    snprintf(a, sizeof a, "%02X:%02X:%02X:%02X:%02X:%02X", sa[0], sa[1], sa[2], sa[3], sa[4], sa[5]);
+    if (n) pkt_json_str(ss, sizeof ss, ssid, (int)n);
+    snprintf(line, sizeof line, "PROBE {\"mac\":\"%s\",\"rssi\":%d,\"ch\":%u,\"band\":\"%s\"%s%s%s}", a, rssi, ch,
+             ch > 14 ? "5g" : "2g", n ? ",\"ssid\":\"" : "", ss, n ? "\"" : "");
+    rb_out.println(line);
+    pg_sent(s_pg, key, now);
+    return true;
+}
+#endif
+
 /* Every pass: the probe requests heard since the last, offered to the phone (rb_probe_offer), and
  * a probe hunt's to the hunt, as a target's frames go to it (foxTick): the hunt's channel
  * (hs_fox_frame; a request names no channel of its own) and, heard on it, the hunt's reading
@@ -211,10 +264,14 @@ static bool pqPop(Probe &o)
  * the minute, as it takes the rest. */
 static void probesTick(uint32_t now)
 {
+#if OUISPY_EXP_PRUNE_SERVICES
+    (void)now;
+#endif
     if (!s_pq) return;
     Probe p;
     for (int i = 0; i < PQ_N && pqPop(p); i++) {
         if (capWifi()) continue;                             /* a capture took Wi-Fi since: its frames carry them */
+#if !OUISPY_EXP_PRUNE_SERVICES
         if (p.hunt) {
             /* the name hunted now (one queued for the last hunt's goes to the probe list alone) */
             if (s_foxProbe && fox_probe_wants(p.ssid, p.n) && hs_fox_frame(&s_fox, p.ch, 0, p.rssi, now) &&
@@ -222,10 +279,12 @@ static void probesTick(uint32_t now)
                 s_foxFed++;
             if (rb_probe_recent(p.sa, p.ssid, p.n)) continue;
         }
+#endif
         if (rb_probe_offer(p.sa, p.ssid, p.n, p.rssi, p.ch)) s_probesSent++;
     }
 }
 
+#if !OUISPY_EXP_PRUNE_SERVICES
 /* From the Wi-Fi task: a frame FOXHUNTER's target sent, queued for the shell loop (dropped and
  * counted when the queue is full). Any other frame costs a 6-byte compare. */
 static void foxFrame(const uint8_t *f, int len, int8_t rssi, uint8_t ch)
@@ -312,6 +371,7 @@ static void foxTick(uint32_t now)
     s_foxAp = listens && apUp();
     s_foxWants = listens && !s_foxAp;
 }
+#endif
 
 /* Live 2.4 GHz Wi-Fi Flock/ALPR and Police detection alongside Detector + wd. */
 struct WifiHit {
@@ -502,7 +562,9 @@ static void rxCb(void *buf, wifi_promiscuous_pkt_type_t type)
     int8_t rssi = (int8_t)pkt->rx_ctrl.rssi;
     uint8_t ch = (uint8_t)pkt->rx_ctrl.channel;
     s_frames++;
+#if !OUISPY_EXP_PRUNE_SERVICES
     if (s_foxOn) foxFrame(f, len, rssi, ch);                  /* FOXHUNTER's target: any frame it sent */
+#endif
     if (type == WIFI_PKT_MGMT && len >= 24) {
         /* ESP-NOW (vendor action, Espressif): the mesh's signal readings, nothing else */
         if (f[0] == 0xD0 && len >= 28 && f[24] == 0x7F && f[25] == 0x18 && f[26] == 0xFE && f[27] == 0x34) {
@@ -521,11 +583,17 @@ static void rxCb(void *buf, wifi_promiscuous_pkt_type_t type)
         const uint8_t *ss;
         size_t sn;
         if (sub == 4 && s_pq && !capWifi() && pg_probe_ssid(f, (size_t)len, &ss, &sn)) {
+#if !OUISPY_EXP_PRUNE_SERVICES
             bool hunt = fox_probe_wants(ss, sn);             /* a probe hunt's network: every one, for the hunt */
+#else
+            bool hunt = false;
+#endif
             if (hunt || !rb_probe_recent(f + 10, ss, sn)) pqPush(f + 10, ss, sn, rssi, ch, hunt);
         }
     }
+#if !OUISPY_EXP_PRUNE_SERVICES
     if (len >= 24 && capWifi()) rb_cap_frame(LINK_PHY_WIFI, ch, rssi, (uint8_t)pkt->rx_ctrl.rate, f, (uint16_t)len);
+#endif
     uint8_t ft = s_pcapFt;
     if (ft && ch >= 1 && ch <= 13 && (s_pcapCh & (1u << (ch - 1)))) {
         uint8_t t = type == WIFI_PKT_MGMT ? LINK_FT_MGMT : type == WIFI_PKT_CTRL ? LINK_FT_CTRL : LINK_FT_DATA;
@@ -544,8 +612,10 @@ static void rxCb(void *buf, wifi_promiscuous_pkt_type_t type)
 static uint32_t filterMask(const PcapCfg &pc)
 {
     uint8_t ft = 0;
+#if !OUISPY_EXP_PRUNE_SERVICES
     if (capWifi()) ft |= rb_cap_cfg().ft;
     else if (s_foxWants && !s_foxProbe) ft |= LINK_FT_DATA;
+#endif
     if (pc.on) ft |= pc.ft;
     uint32_t mask = WIFI_PROMIS_FILTER_MASK_MGMT;
     if (ft & LINK_FT_CTRL) mask |= WIFI_PROMIS_FILTER_MASK_CTRL;
@@ -568,8 +638,12 @@ static uint16_t plan(const PcapCfg &pc)
     bool cap = capWifi();
     uint16_t wd = (uint16_t)((wdOn() ? wdMask2g() : 0) | (ridWifi() ? RID_CH_BIT : 0));
     if (!wd && wifiDetWants()) wd = 0x07FF;                  /* channels 1-11 for Wi-Fi Flock/Police detection */
+#if !OUISPY_EXP_PRUNE_SERVICES
     return hs_plan(cap, cap ? rb_cap_cfg().lock : 0, pc.on ? pc.lock : 0, wd, pcapChannels(pc),
                    s_foxWants ? hs_fox_plan(&s_fox) : 0);
+#else
+    return hs_plan(cap, 0, pc.on ? pc.lock : 0, wd, pcapChannels(pc), 0);
+#endif
 }
 
 static void hop(uint32_t now)
@@ -598,10 +672,14 @@ static void start(uint32_t now, const PcapCfg &pc)
         char what[48] = "";
         if (wdOn()) strlcat(what, "wardrive", sizeof what);
         if (ridWifi()) strlcat(what, *what ? ", remote id" : "remote id", sizeof what);
+#if !OUISPY_EXP_PRUNE_SERVICES
         if (capWifi()) strlcat(what, *what ? ", capture" : "capture", sizeof what);
+#endif
         if (pc.on) strlcat(what, *what ? ", pcap" : "pcap", sizeof what);
+#if !OUISPY_EXP_PRUNE_SERVICES
         if (s_foxWants && !s_foxProbe) strlcat(what, *what ? ", fox" : "fox", sizeof what);
         if (s_foxWants && s_foxProbe) strlcat(what, *what ? ", probe hunt" : "probe hunt", sizeof what);
+#endif
         if (wifiDetWants()) strlcat(what, *what ? ", wifi det" : "wifi det", sizeof what);
         ::Serial.printf("[WIFI] the board sniffs 2.4 GHz itself (%s)\n", what);
     }
@@ -623,16 +701,24 @@ static void stop(bool owned)
 void hl_sniff_tick(void)
 {
     uint32_t now = millis();
+#if !OUISPY_EXP_PRUNE_SERVICES
     foxSync();                                                 /* the hunt first: a probe hunt's requests below are its */
+#endif
     probesTick(now);
+#if !OUISPY_EXP_PRUNE_SERVICES
     foxTick(now);
+#endif
     wfTick(now);
     PcapCfg pc = pcapCfg();
     s_pcapCh = pcapChannels(pc);
     s_pcapFt = pc.on ? pc.ft : 0;
     s_dwell = pc.on ? (pc.dwell < 50 ? 50 : pc.dwell > 1000 ? 1000 : pc.dwell) : DWELL_MS;
     bool sniffs = modeSniffs();
+#if !OUISPY_EXP_PRUNE_SERVICES
     bool want = (wdOn() || capWifi() || pc.on || s_foxWants || ridWifi() || wifiDetWants()) && !sniffs;
+#else
+    bool want = (wdOn() || pc.on || ridWifi() || wifiDetWants()) && !sniffs;
+#endif
     if (s_on) {
         bool held = false;
         esp_wifi_get_promiscuous(&held);
@@ -658,6 +744,7 @@ void hl_sniff_tick(void)
     if (now - s_hopAt >= s_dwell && (s_plan & (s_plan - 1))) hop(now);   /* more than one channel: next */
 }
 
+#if !OUISPY_EXP_PRUNE_SERVICES
 /* FOXHUNTER on this radio for `wifisniff`, a target or a probe hunt: off (no hunt), ble (its target
  * is a Bluetooth device the BLE scan hears), ap (a mode's access point keeps the radio), look
  * (looked for on every channel), or its channel. */
@@ -670,11 +757,13 @@ static const char *foxState(char *buf, size_t n)
     snprintf(buf, n, "%u", (unsigned)s_fox.ch);
     return buf;
 }
+#endif
 
 /* `wifisniff`: what the board's own Wi-Fi sniffing is doing (hl_shell.cpp's console). */
 void hl_sniff_status(void)
 {
     bool pcap = pcapCfg().on;
+#if !OUISPY_EXP_PRUNE_SERVICES
     char fch[8];
     ::Serial.printf("OK wifisniff %s ch %u plan %04X dwell %lu frames %lu beacons %lu pcap %lu probes %lu sent %lu lost %lu "
                     "fox %s heard %lu fed %lu dropped %lu (wd %s, capture %s, pcap %s, probe hunt %s, mode sniffs %s)\n",
@@ -683,6 +772,14 @@ void hl_sniff_status(void)
                     (unsigned long)s_probesLost, foxState(fch, sizeof fch), (unsigned long)s_foxFrames, (unsigned long)s_foxFed,
                     (unsigned long)s_foxDropped, wdOn() ? "on" : "off", capWifi() ? "on" : "off", pcap ? "on" : "off",
                     fox_probe_on() ? "on" : "off", modeSniffs() ? "yes" : "no");
+#else
+    ::Serial.printf("OK wifisniff %s ch %u plan %04X dwell %lu frames %lu beacons %lu pcap %lu probes %lu sent %lu lost %lu "
+                    "fox off heard 0 fed 0 dropped 0 (wd %s, capture off, pcap %s, probe hunt off, mode sniffs %s)\n",
+                    s_on ? "on" : "off", (unsigned)s_ch, (unsigned)s_plan, (unsigned long)s_dwell, (unsigned long)s_frames,
+                    (unsigned long)s_beacons, (unsigned long)s_pcapFrames, (unsigned long)s_probes, (unsigned long)s_probesSent,
+                    (unsigned long)s_probesLost, wdOn() ? "on" : "off", pcap ? "on" : "off",
+                    modeSniffs() ? "yes" : "no");
+#endif
 }
 
 #endif  // BOARD_OUISPY_XIAO

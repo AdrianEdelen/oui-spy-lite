@@ -29,22 +29,31 @@
 #include <string.h>
 #include <sys/stat.h>
 
+#include "ouispy_exp.h"
+#if !OUISPY_EXP_PRUNE_SERVICES
 #include "rb_capture.h"
+#endif
 #include "esp_heap_caps.h"
 #include "esp_wifi.h"
 #include "mbedtls/base64.h"
 #include "esp_rom_crc.h"
 
 #include "mode_ctl.h"
+#if !OUISPY_EXP_PRUNE_SERVICES
 #include "cap_del.h"
+#endif
 #include "map_tiles.h"
 #include "rb_ble.h"
 #include "rb_hooks.h"
 #include "rb_modectl.h"
 #include "shell.h"
+#if !OUISPY_EXP_PRUNE_SERVICES
 #include "fox_probe.h"
+#endif
 #include "fox_sweep.h"
+#if !OUISPY_EXP_PRUNE_SERVICES
 #include "fox_track.h"
+#endif
 #include "hdg.h"
 #include "imu.h"
 #include "sd_log.h"
@@ -104,6 +113,7 @@ extern size_t snfctl_read(int part, uint32_t off, uint8_t *buf, size_t n) __attr
 
 #define SD_DIR "/sd/pcap"
 
+#if !OUISPY_EXP_PRUNE_SERVICES
 /* ------------------------------------------------------- capture dispatch */
 /* which 2: the all-radio capture's copy in memory (rb_capture.cpp), ring:cap */
 bool cap_running(int which)
@@ -146,6 +156,7 @@ size_t cap_read(int which, int part, uint32_t off, uint8_t *buf, size_t n)
 }
 
 static const char *cap_id(int which) { return which == 0 ? "pcap" : which == 2 ? "cap" : "sniff"; }
+#endif
 
 /* ----------------------------------------------------------------- helpers */
 static bool s_err;                  /* an ERR line went out (modectl_remote) */
@@ -183,6 +194,7 @@ static void words(const String &rest, String &a, String &b)
     b.trim();
 }
 
+#if !OUISPY_EXP_PRUNE_SERVICES
 /* ----------------------------------------------------- the card: saving */
 struct Saver {
     bool on;
@@ -671,6 +683,7 @@ static void fox_line(void)
     int n = fp_fmt_fox(line, sizeof line, &f);
     if (n > 0) Serial.write((const uint8_t *)line, (size_t)n);
 }
+#endif
 
 static void det_line(void)
 {
@@ -691,6 +704,7 @@ static void det_line(void)
                   presets.c_str());
 }
 
+#if !OUISPY_EXP_PRUNE_SERVICES
 static void cap_line(int which)
 {
     RbCapStatus st;
@@ -722,6 +736,12 @@ const char *modectl_last_saved(void) { return s_lastSaved; }
 
 bool modectl_card_busy(void) { return s_save.on || (s_x.on && s_x.f) || del_on(); }
 void modectl_card_new(void) { s_nfiles = s_seq = -1; s_lastSaved[0] = 0; }
+#else
+void modectl_sd_state(char *out, size_t n) { snprintf(out, n, "NO CARD"); }
+const char *modectl_last_saved(void) { return ""; }
+bool modectl_card_busy(void) { return false; }
+void modectl_card_new(void) {}
+#endif
 
 /* --------------------------------------------------------------- verbs */
 static bool not_running(const char *mode)
@@ -732,6 +752,7 @@ static bool not_running(const char *mode)
     return true;
 }
 
+#if !OUISPY_EXP_PRUNE_SERVICES
 /* fox target probe <ssid> | probehex <hex>: the rest of the line after "probe " is the network's
  * name, spaces kept (the console trims only the line's own ends; a name that ends in a space, or
  * holds a byte a line can't carry, goes as hex). False with neither form (a MAC, "-"). */
@@ -870,6 +891,7 @@ static bool fox_verb(const String &rest)
     errf("usage: fox [status|target <mac>|probe <ssid>|probehex <hex>|-|near [secs]|buzzer 0|1|led 0|1|sweep [start|stop|clear]|track [since <i>|clear]|est]");
     return true;
 }
+#endif
 
 /* FLOCK-YOU: its OUI prefixes (each on or off, saved; hits since boot) and
  * this session's catches. Works whether the mode runs or not, except hits. */
@@ -1016,6 +1038,7 @@ static bool det_verb(const String &rest)
     return true;
 }
 
+#if !OUISPY_EXP_PRUNE_SERVICES
 static bool cap_verb(int which, const String &rest)
 {
     const char *id = cap_id(which);
@@ -1061,6 +1084,7 @@ static bool cap_verb(int which, const String &rest)
     errf("usage: %s [status|record|pause|resume|stop|clear|set <key> <value>|reset|save]", id);
     return true;
 }
+#endif
 
 bool modectl_console(const String &verb, const String &rest)
 {
@@ -1098,9 +1122,10 @@ bool modectl_console(const String &verb, const String &rest)
         hdg_print();
         return true;
     }
-    if (verb == "fox") return fox_verb(rest);
     if (verb == "det") return det_verb(rest);
     if (verb == "flock") return flock_verb(rest);
+#if !OUISPY_EXP_PRUNE_SERVICES
+    if (verb == "fox") return fox_verb(rest);
     if (verb == "pcap") return cap_verb(0, rest);
     if (verb == "sniff") return cap_verb(1, rest);
     if (verb == "capfiles") { list_files(); return true; }
@@ -1137,12 +1162,20 @@ bool modectl_console(const String &verb, const String &rest)
         else errf(r > 0 ? "capdel: no such file" : "capdel: the card would not remove it");
         return true;
     }
+#else
+    if (verb == "fox" || verb == "pcap" || verb == "sniff" || verb == "capfiles" ||
+        verb == "capget" || verb == "logget" || verb == "capstop" || verb == "capdel") {
+        errf("%s: not in this image", verb.c_str());
+        return true;
+    }
+#endif
     return false;
 }
 
 /* ---------------------------------------------------------------- tick */
 void modectl_tick(void)
 {
+#if !OUISPY_EXP_PRUNE_SERVICES
     /* a session that just stopped goes to the card */
     for (int w = 0; w < 2; ++w) {
         RbCapStatus st;
@@ -1156,6 +1189,7 @@ void modectl_tick(void)
     save_step();
     xfer_step();
     del_step();
+#endif
 }
 
 /* A verb line from the mesh (MESH_CMD_BLUECTL): the mode verbs that change
@@ -1167,7 +1201,11 @@ int modectl_remote(const char *line)
     l.trim();
     String verb, rest;
     words(l, verb, rest);
+#if !OUISPY_EXP_PRUNE_SERVICES
     if (verb != "fox" && verb != "det" && verb != "pcap" && verb != "sniff") return 2;
+#else
+    if (verb != "det") return 2;
+#endif
     String a, b;
     words(rest, a, b);
     if (a == "" || a == "status" || a == "near" || a == "devices" || a == "presets" || (verb == "fox" && (a == "track" || a == "est")))
