@@ -649,6 +649,8 @@ class LocalMesh implements Backend {
 
   @override
   String get label => link is UsbLink ? 'usb' : (link is _PhoneLink ? 'phone' : 'ble');
+  @override
+  bool get connected => link.open;
 
   /// A bare FPV receiver (C5 VRX) on USB: link packets and never a TLM. It has no mesh, no
   /// filters and no settings of its own, so it takes the FPV controls and nothing else. A
@@ -689,8 +691,8 @@ class LocalMesh implements Backend {
         mcp.reset(); // a new link starts its MCP session afresh
         c.link = Link.connecting;
         c.lastError = link is UsbLink ? 'node unplugged or silent' : 'node out of range or silent';
-        m.changed();
       }
+      m.changed();
     });
     await fetchState();
     if (!await link.start()) {

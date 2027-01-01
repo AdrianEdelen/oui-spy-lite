@@ -331,7 +331,7 @@ class _LiteFirmwareViewState extends State<LiteFirmwareView> {
           final run = FwRun.I;
           final connected = b.attached;
           final legacy = connected && b.family == BoardFamily.legacyUnified;
-          final via = App.I.onCable ? 'USB' : 'Bluetooth';
+          final via = b.viaLabel;
           final id = _selfId();
           final selected = _selectedImg;
           final cachedSha = '${_cachedMeta['sha256'] ?? ''}'.toLowerCase();

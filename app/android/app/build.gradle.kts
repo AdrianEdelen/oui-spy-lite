@@ -30,8 +30,8 @@ android {
         // Android 9 and newer
         minSdk = 28
         targetSdk = 35
-        versionCode = 20
-        versionName = "0.2.0"
+        versionCode = 21
+        versionName = "0.2.1"
     }
 
     // Android Auto: the whole app on the car's own screen (AutoWhole.kt), or with OUISPY_CAR_LISTS=1 the map behind Google's

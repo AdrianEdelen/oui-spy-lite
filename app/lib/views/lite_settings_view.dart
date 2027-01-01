@@ -35,8 +35,19 @@ class _LiteSettingsViewState extends State<LiteSettingsView> {
   String _cachedTag = '';
   bool _advancedOpen = false;
   String _presetBusy = '';
+  bool _audioBusy = false;
+  bool _volBusy = false;
+  bool _bleScanBusy = false;
+  String _catBusy = '';
+  String _modeBusy = '';
 
   Settings get s => App.I.s;
+
+  Widget _spinner() => const SizedBox(
+    width: 14,
+    height: 14,
+    child: CircularProgressIndicator(strokeWidth: 2),
+  );
 
   @override
   void initState() {
@@ -57,15 +68,30 @@ class _LiteSettingsViewState extends State<LiteSettingsView> {
 
   Future<void> _setAudio({bool? buzzer, bool? led}) async {
     final b = Board.I;
+    if (_audioBusy || !b.attached) return;
     final nextBuz = buzzer ?? b.buzzerOn ?? true;
     final nextLed = led ?? b.ledOn ?? true;
-    if (buzzer == true && s.quickSilence) {
-      s.quickSilence = false;
-      s.preSilenceBoardBuzzer = null;
-      App.I.m.setMuteAll(false);
-      unawaited(s.save());
+    setState(() => _audioBusy = true);
+    try {
+      final res = await b.setAudio(buzzer: nextBuz, led: nextLed);
+      if (!res.ok) {
+        App.I.m.toast('Board did not confirm: ${res.error}');
+        return;
+      }
+      if (buzzer == true && s.quickSilence) {
+        s.quickSilence = false;
+        s.preSilenceBoardBuzzer = null;
+        App.I.m.setMuteAll(false);
+        await s.save();
+      }
+      App.I.m.toast(
+        buzzer != null
+            ? (nextBuz ? 'Board buzzer on (confirmed)' : 'Board buzzer off (confirmed)')
+            : (nextLed ? 'Alert LED on (confirmed)' : 'Alert LED off (confirmed)'),
+      );
+    } finally {
+      if (mounted) setState(() => _audioBusy = false);
     }
-    await b.setAudio(buzzer: nextBuz, led: nextLed);
   }
 
   Future<void> _pickBle() async {
@@ -190,7 +216,7 @@ class _LiteSettingsViewState extends State<LiteSettingsView> {
                         ),
                       ),
                   const Divider(height: 24, color: C.line),
-                  const Text('Known devices (friends / ignored)', style: T.label),
+                  const Text('Known devices (ignored)', style: T.label),
                   const SizedBox(height: 6),
                   if (known.isEmpty)
                     const Padding(
@@ -260,7 +286,7 @@ class _LiteSettingsViewState extends State<LiteSettingsView> {
     _ => s.sndHit,
   };
 
-  void _setCatVal(String cat, bool v) {
+  void _saveCatLocal(String cat, bool v) {
     switch (cat) {
       case 'flock':
         s.sndFlock = v;
@@ -278,9 +304,27 @@ class _LiteSettingsViewState extends State<LiteSettingsView> {
         s.sndHit = v;
     }
     s.save();
-    if (Board.I.attached && Board.I.hasLiteFw) {
-      unawaited(Board.I.setBuzzCat(cat, v));
+  }
+
+  Future<void> _setCatVal(String cat, String label, bool v) async {
+    final b = Board.I;
+    if (b.attached && b.hasLiteFw) {
+      if (_catBusy.isNotEmpty) return;
+      setState(() => _catBusy = cat);
+      try {
+        final res = await b.setBuzzCat(cat, v);
+        if (!res.ok) {
+          App.I.m.toast('Board did not confirm $label: ${res.error}');
+          return;
+        }
+        _saveCatLocal(cat, v);
+        App.I.m.toast('$label ${v ? 'unmuted' : 'muted'} (confirmed)');
+      } finally {
+        if (mounted) setState(() => _catBusy = '');
+      }
+      return;
     }
+    _saveCatLocal(cat, v);
     setState(() {});
   }
 
@@ -333,7 +377,7 @@ class _LiteSettingsViewState extends State<LiteSettingsView> {
                   color: bleConnected ? C.green : C.accent,
                   title: 'Bluetooth',
                   subtitle: Text(
-                    s.bleName.isNotEmpty ? '${s.bleName}${bleConnected ? ' · connected' : ''}' : 'Not paired · default PIN 123456',
+                    s.bleName.isNotEmpty ? '${s.bleName}${bleConnected ? ' · connected' : ' · offline'}' : 'Not paired · default PIN 123456',
                     style: T.meta,
                   ),
                   trailing: Switch(
@@ -380,12 +424,35 @@ class _LiteSettingsViewState extends State<LiteSettingsView> {
                   color: buzzerOn ? C.accent : C.muted,
                   title: 'Board Buzzer',
                   subtitle: Text(connected ? 'Hardware piezo on the OUI-SPY' : 'Connect board to toggle', style: T.meta),
-                  trailing: Switch(
-                    value: buzzerOn,
-                    onChanged: connected ? (v) => _setAudio(buzzer: v) : null,
+                  trailing: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (_audioBusy) ...[_spinner(), const SizedBox(width: 8)],
+                      Switch(
+                        value: buzzerOn,
+                        onChanged: connected && !_audioBusy ? (v) => unawaited(_setAudio(buzzer: v)) : null,
+                      ),
+                    ],
                   ),
                 ),
-                if (connected && b.hasLiteFw)
+                if (!connected)
+                  Tile(
+                    icon: Ph.slidersHorizontal,
+                    color: C.muted,
+                    title: 'Board Buzzer Volume',
+                    subtitle: const Text('Connect board to adjust', style: T.meta),
+                    trailing: Text('--', style: T.code.copyWith(color: C.muted)),
+                  )
+                else if (!b.hasLiteFw)
+                  Tile(
+                    icon: Ph.slidersHorizontal,
+                    color: C.amber,
+                    title: 'Board Buzzer Volume',
+                    subtitle: const Text('Install OUI-SPY Lite firmware for more features', style: T.meta),
+                    trailing: const Tag('Install', color: C.amber),
+                    onTap: _openFirmware,
+                  )
+                else
                   Padding(
                     padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
                     child: Column(
@@ -394,6 +461,7 @@ class _LiteSettingsViewState extends State<LiteSettingsView> {
                         Row(
                           children: [
                             const Expanded(child: Text('Board Buzzer Volume', style: T.row)),
+                            if (_volBusy) ...[_spinner(), const SizedBox(width: 8)],
                             Text('${vol.round()}%', style: T.code.copyWith(color: C.text)),
                           ],
                         ),
@@ -402,22 +470,34 @@ class _LiteSettingsViewState extends State<LiteSettingsView> {
                           min: 0,
                           max: 100,
                           divisions: 20,
-                          onChanged: (v) => setState(() => _volDraft = v),
-                          onChangeEnd: (v) {
-                            setState(() => _volDraft = null);
-                            unawaited(b.setBuzzVol(v.round(), pip: true));
-                          },
+                          onChanged: _volBusy ? null : (v) => setState(() => _volDraft = v),
+                          onChangeEnd: _volBusy
+                              ? null
+                              : (v) async {
+                                  final target = v.round();
+                                  setState(() {
+                                    _volDraft = v;
+                                    _volBusy = true;
+                                  });
+                                  try {
+                                    final res = await b.setBuzzVol(target, pip: true);
+                                    App.I.m.toast(
+                                      res.ok
+                                          ? 'Board volume set to ${b.buzzVol ?? target}% (confirmed)'
+                                          : 'Board did not confirm volume: ${res.error}',
+                                    );
+                                  } finally {
+                                    if (mounted) {
+                                      setState(() {
+                                        _volBusy = false;
+                                        _volDraft = null;
+                                      });
+                                    }
+                                  }
+                                },
                         ),
                       ],
                     ),
-                  )
-                else if (connected)
-                  Tile(
-                    icon: Ph.info,
-                    color: C.amber,
-                    title: 'Stock firmware detected',
-                    subtitle: const Text('Tap to install OUI-SPY Lite firmware and unlock hardware buzzer volume & distinct bike beeps.', style: T.meta),
-                    onTap: _openFirmware,
                   ),
                 Padding(
                   padding: const EdgeInsets.fromLTRB(16, 10, 16, 6),
@@ -488,16 +568,20 @@ class _LiteSettingsViewState extends State<LiteSettingsView> {
                             minimumSize: Size.zero,
                             tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                           ),
-                          onPressed: () {
-                            if (b.attached && b.hasLiteFw) unawaited(b.testBoardBeep(cat));
+                          onPressed: () async {
                             if (s.alertSound) unawaited(Sounds.I.test(sfx));
+                            if (b.attached && b.hasLiteFw) {
+                              final res = await b.testBoardBeep(cat);
+                              if (!res.ok) App.I.m.toast('Board did not confirm test: ${res.error}');
+                            }
                           },
                           child: Text('Test', style: TextStyle(fontFamily: sans, fontSize: 12.5, fontWeight: FontWeight.w600, color: C.accent)),
                         ),
                         const SizedBox(width: 4),
+                        if (_catBusy == cat) ...[_spinner(), const SizedBox(width: 6)],
                         Switch(
                           value: _catVal(cat),
-                          onChanged: (v) => _setCatVal(cat, v),
+                          onChanged: _catBusy == cat ? null : (v) => unawaited(_setCatVal(cat, label, v)),
                         ),
                       ],
                     ),
@@ -572,7 +656,7 @@ class _LiteSettingsViewState extends State<LiteSettingsView> {
                             : 'Bundled: ${_bundledBuild.isEmpty ? 'ouispyblue-lite.bin' : _bundledBuild}')
                         : b.hasLiteFw
                         ? 'Installed${fwMatches ? ' · up to date' : (_cachedTag.isNotEmpty ? ' · $_cachedTag cached' : '')}'
-                        : 'Stock firmware · update to enable volume & bike beeps',
+                        : 'Stock firmware · install OUI-SPY Lite firmware for more features',
                     style: T.meta,
                   ),
                   trailing: Tag('Update', color: C.accent),
@@ -591,9 +675,15 @@ class _LiteSettingsViewState extends State<LiteSettingsView> {
                   icon: Ph.lightbulb,
                   color: ledOn ? C.amber : C.muted,
                   title: 'Alert LED',
-                  trailing: Switch(
-                    value: ledOn,
-                    onChanged: connected ? (v) => _setAudio(led: v) : null,
+                  trailing: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (_audioBusy) ...[_spinner(), const SizedBox(width: 8)],
+                      Switch(
+                        value: ledOn,
+                        onChanged: connected && !_audioBusy ? (v) => unawaited(_setAudio(led: v)) : null,
+                      ),
+                    ],
                   ),
                 ),
               ],
@@ -684,17 +774,25 @@ class _LiteSettingsViewState extends State<LiteSettingsView> {
                       child: Row(
                         children: [
                           const Expanded(child: Text('BLE Scan Duty', style: T.row)),
+                          if (_bleScanBusy) ...[_spinner(), const SizedBox(width: 6)],
                           for (final pct in [30, 50, 70]) ...[
                             const SizedBox(width: 6),
                             Chip2(
                               '$pct%',
                               on: b.bleScanPct == pct,
-                              off: !connected,
+                              off: !connected || _bleScanBusy,
                               onTap: () async {
-                                b.bleScanPct = pct;
-                                setState(() {});
-                                await b.send('blescan $pct');
-                                App.I.m.toast('Scan duty set to $pct%');
+                                setState(() => _bleScanBusy = true);
+                                try {
+                                  final res = await b.setBleScanPct(pct);
+                                  App.I.m.toast(
+                                    res.ok
+                                        ? 'Scan duty set to ${b.bleScanPct ?? pct}% (confirmed)'
+                                        : 'Board did not confirm scan duty: ${res.error}',
+                                  );
+                                } finally {
+                                  if (mounted) setState(() => _bleScanBusy = false);
+                                }
                               },
                             ),
                           ],
@@ -714,7 +812,9 @@ class _LiteSettingsViewState extends State<LiteSettingsView> {
                       child: Wrap(
                         spacing: 8,
                         runSpacing: 8,
+                        crossAxisAlignment: WrapCrossAlignment.center,
                         children: [
+                          if (_modeBusy.isNotEmpty) _spinner(),
                           for (final (id, name) in const [
                             ('detector', 'Detector'),
                             ('flock-wifi', 'Flock Wi-Fi'),
@@ -724,8 +824,20 @@ class _LiteSettingsViewState extends State<LiteSettingsView> {
                             Chip2(
                               name,
                               on: b.modeId == id,
-                              off: !connected,
-                              onTap: () => unawaited(b.switchMode(id)),
+                              off: !connected || _modeBusy.isNotEmpty,
+                              onTap: () async {
+                                setState(() => _modeBusy = id);
+                                try {
+                                  final res = await b.switchModeConfirmed(id);
+                                  App.I.m.toast(
+                                    res.ok
+                                        ? 'Switched to $name (confirmed)'
+                                        : 'Board did not confirm mode $name: ${res.error}',
+                                  );
+                                } finally {
+                                  if (mounted) setState(() => _modeBusy = '');
+                                }
+                              },
                             ),
                         ],
                       ),

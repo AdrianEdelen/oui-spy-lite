@@ -2,6 +2,24 @@
 
 All notable modifications in **OUI-SPY Lite** (GPLv3 derivative of `colonelpanichacks/oui-spy-recon` `0.2.359` and `colonelpanichacks/oui-spy-recon-blue`).
 
+## v0.2.1 (2026-12-31)
+
+### Fixes
+- **False "Connected" state when offline or disconnected:**
+  - Stopped `App.rewire()` from falling back to the unused `Dashboard` singleton when `useDash == false` and no USB/BLE board exists (it now detaches `Board.I`).
+  - Added `Backend.connected` (overridden by `LocalMesh.connected => link.open` and `Dashboard.connected => _running && c.up`), changed `Board.attached` to reflect actual transport liveness instead of `_b != null`, subscribed `Board` to `LocalMesh.link.state` so dropped links immediately wipe stale state (`modeId`, `hasLiteFw`, `buzzVol`, `firmware`, `nodeId`, RX state), and called `reset()` on `Board.detach()`.
+  - Updated `App.board` to prefer an actually open link, moved `m.changed()` outside `if (!up)` in `LocalMesh.start()`, replaced the hardcoded 1500ms USB probe timer with a `_usbUp` link-state listener, guarded offline setters/`send`/`setTracking`, and switched `TrackView`/`LiteFirmwareView` to `Board.viaLabel`.
+  - Added saved-board offline status labels in `TrackView` and **Settings → Connection → Bluetooth**.
+- **Strict call-and-response board confirmation:**
+  - Added `BoardCmdResult` and `Board.sendAndConfirm()` so every board control (`setAudio`, `setBuzzVol`, `setBuzzCat`, `syncBuzzCatsMask`, `testBoardBeep`, `setBleScanPct`, `switchModeConfirmed`, `setTracking`, and `setQuickSilence`) waits for an explicit `OK` / `ERR` reply from the board before mutating state.
+  - Added inline busy spinners and clear confirmed vs failed/timeout toast feedback across Settings, Track, Doctor, and Quick Silence (leaving UI state unchanged or snapping sliders back on failure).
+- **Conditional Board Buzzer Volume UI:** Replaced the always-shown disabled slider with a concise one-line status row when offline (`Connect board to adjust`) or on stock firmware (`Install OUI-SPY Lite firmware for more features` with `Install` action), showing the live interactive slider only when connected with Lite firmware. Added `tlm` + `buzzvol` to `Board.probe()` so volume state populates immediately on connect.
+- **Live board RX activity & log-tail strip:** Converted `ReconFrame` to show live RX freshness on the top-bar status pill (`Tracking · live`, `Connected · 2s`, `Quiet 15s`) plus a compact 26px monospaced RX tail strip while connected, tappable to open a live-streaming **Live Board Feed** sheet with direct links to **OUI-SPY Doctor** and **Full Console**.
+- **Neutral product copy & agent rules:** Replaced conversation-specific labels and documentation phrasing with standalone product terminology (`Sessions`, `Known devices (ignored)`, `Install OUI-SPY Lite firmware for more features`, `recognized third-party devices`, `modern 64-bit Android phones`) and added `AGENTS.md`.
+
+### Tests
+- Added and updated end-to-end lifecycle, UI, and call-and-response regression tests (`lite_audit_test.dart` tests 5, 15–19) covering fresh offline startup with real `Shell`/`TrackView`/`LiteSettingsView`/`LiteFirmwareView`/`BoardDoctor`, closed→open stock FW→Lite `TLM`→drop lifecycle, dual-link priority (`App.board`), offline setter guards, and strict timeout/`ERR`/`OK` call-and-response handling.
+
 ## v0.2.0 (2026-12-31)
 
 ### Firmware (`ouispyblue-lite.bin`)
@@ -11,7 +29,7 @@ All notable modifications in **OUI-SPY Lite** (GPLv3 derivative of `colonelpanic
 ### Android App (`OUI-SPY Lite`, `com.ouispy.lite`)
 - **Quick Silence**: Persisted top-bar toggle that silences all app notifications/sounds and mutes the connected board's hardware piezo buzzer (remembering and restoring its prior buzzer state on unmute and re-applying across app restarts and USB/BLE reconnects). Toggling **Board Buzzer** back ON in Settings exits Quick Silence cleanly; the Track screen displays a clickable red banner while silenced.
 - **OUI-SPY Doctor** (`BoardDoctor` + `DoctorView`): In-app read-only 10-check diagnostics (**Settings → Board & Firmware → OUI-SPY Doctor**) verifying link/console, firmware identity, memory/NVS, reset/crash stability, BLE scan duty, detector/filters, live Wi-Fi & BLE RF intake deltas, buzzer/mute-mask sync, and phone GPS — plus explicit user-triggered **Test Pip**, **Cycle All 7 Beeps**, **Blink LED**, and conditional **Sync Mute Mask** actions, and redacted **Copy Report** / raw board log.
-- **Known Devices**: Parallel to **This is mine** for things like a friend's AirTag — mutes alerts and excludes the device from Following-you without labeling it yours. Added side-by-side **Mine / Known** controls in `FollowPanel`, **Known** action in device detail and the Following banner, `Known`/`Mine` tags in lists, and a **Known devices** section inside **Muted, Known & My Devices**.
+- **Known Devices**: Parallel to **This is mine** for recognized third-party devices — mutes alerts and excludes the device from Following-you without labeling it yours. Added side-by-side **Mine / Known** controls in `FollowPanel`, **Known** action in device detail and the Following banner, `Known`/`Mine` tags in lists, and a **Known devices** section inside **Muted, Known & My Devices**.
 - **Unified Signals Log**: Renamed **All Logged** → **All Signals** (stat cell **Logged** → **Signals**), merging `Wardrive.devices`, `Model.alerts`, and `Model.targets` by MAC so every alert appears even without a matching `WD` packet. Added an **Alerts** filter chip and colored alert/known/mine tags.
 - **Dead Bloat Removed**: Deleted 32 unreachable upstream Recon/fleet Dart files, `header_ink.dart`, 7 large unused `assets/art/` PNGs (1.7 MB → 368 KB), dead header widgets from `main.dart`, and removed unused `emoji_picker_flutter` / `image_picker` dependencies.
 

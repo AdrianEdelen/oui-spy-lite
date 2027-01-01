@@ -96,7 +96,7 @@ class Settings extends ChangeNotifier {
   /// Following us, or staying around (follow.dart, Settings > Following): how sure the app must
   /// be (0 Low, 1 Medium, 2 High); which fixed nodes can say a device stays around (0 none, 1
   /// every node, 2 the ones picked, [followPicked]); the user's own gear, by address ("This is
-  /// mine" on its page), never judged; and known devices (e.g., a friend's AirTag), silenced and
+  /// mine" on its page), never judged; and known devices, silenced and
   /// excluded from Following without marking them yours.
   int followLevel = 1, followNodes = 1;
   Set<String> followPicked = {}, followMine = {}, knownDevices = {};

@@ -86,6 +86,8 @@ import 'views/theme_picker.dart' show askReconTheme, followReconTheme;
 import 'views/shown.dart';
 import 'views/follow_view.dart' show wireFollow;
 import 'views/air_map.dart' show AirFeed;
+import 'views/console_view.dart';
+import 'views/doctor_view.dart';
 import 'views/lite_settings_view.dart';
 import 'views/track_view.dart';
 import 'views/wd_flag.dart' show WdMapPrefs, wireWardrive;
@@ -203,15 +205,21 @@ class App {
   /// The board on the phone itself (USB first), for what only it can do: its mode, its FPV.
   LocalMesh? get local => usb ?? ble;
 
-  /// Where board settings go: the board on the phone, but past a bare FPV receiver on USB
-  /// to the node over Bluetooth when there is one.
-  LocalMesh? get board => usb?.isVrx == true ? (ble ?? usb) : local;
+  /// Where board settings go: the board on the phone (preferring an actually open link), past a
+  /// bare FPV receiver on USB to the node over Bluetooth when there is one.
+  LocalMesh? get board {
+    final u = usb?.isVrx == true ? null : usb;
+    final b = ble;
+    if (u != null && u.link.open) return u;
+    if (b != null && b.link.open) return b;
+    return u ?? b ?? usb;
+  }
 
   /// The MCP client of the board on the phone (a Recon's MCP server, over its console).
   McpClient? get mcp => board?.mcp;
 
   bool _syncing = false, _again = false;
-  StreamSubscription<bool>? _bleUp;
+  StreamSubscription<bool>? _usbUp, _bleUp;
 
   /// The USB serial number of the board on USB (the MCP relay names it to the bridge).
   String usbSerial = '';
@@ -262,6 +270,8 @@ class App {
     final u = usb;
     if (u == null || (only != null && !identical(u, only))) return;
     usb = null;
+    await _usbUp?.cancel();
+    _usbUp = null;
     await McpRelay.I.follow(null, mcpOn: false);
     await u.stop();
     Wardrive.I.sourceGone();
@@ -307,6 +317,8 @@ class App {
         bool same(UsbBoard d) => wl is UsbLink && (d is MacBoard ? identical(d, wl.board) : d.key == wl.key);
         if (was != null && wl is UsbLink && boards.isNotEmpty && !boards.any(same)) {
           if (identical(usb, was)) usb = null;
+          await _usbUp?.cancel();
+          _usbUp = null;
           await McpRelay.I.follow(null, mcpOn: false);
           await was.stop();
         }
@@ -315,23 +327,29 @@ class App {
         if (boards.isNotEmpty && usb == null && _current(boards.first)) {
           final u = LocalMesh(m, UsbLink(boards.first));
           usb = u;
+          await _usbUp?.cancel();
+          _usbUp = u.link.state.where((up) => up).listen((_) {
+            if (!identical(usb, u)) return;
+            rewire();
+            Future.delayed(const Duration(milliseconds: 300), () async {
+              if (!identical(usb, u) || !u.link.open) return;
+              await Board.I.probe();
+              if (s.quickSilence && Board.I.attached && Board.I.buzzerOn != false) {
+                unawaited(Board.I.setAudio(buzzer: false, led: Board.I.ledOn ?? true));
+              }
+              if (identical(usb, u)) unawaited(ReconSync.I.linked(u));
+            });
+          });
           await u.start();
           // AI clients on this computer reach the Recon's MCP through the app while it holds the
           // port (data/mcp_relay.dart): only while MCP is on
           usbSerial = boards.first.key;
           unawaited(McpRelay.I.follow(u.link, serial: usbSerial, mcpOn: McpAccess.I.on));
-          // ask it what it is (its boot lines are long gone when the port opens); a Recon then
-          // shares all it holds (recon_sync.dart)
-          Future.delayed(const Duration(milliseconds: 1500), () async {
-            await Board.I.probe();
-            if (s.quickSilence && Board.I.attached && Board.I.buzzerOn != false) {
-              unawaited(Board.I.setAudio(buzzer: false, led: Board.I.ledOn ?? true));
-            }
-            if (identical(usb, u)) unawaited(ReconSync.I.linked(u));
-          });
         } else if (boards.isEmpty && usb != null) {
           final u = usb!;
           usb = null;
+          await _usbUp?.cancel();
+          _usbUp = null;
           await McpRelay.I.follow(null, mcpOn: false);
           await u.stop();
           Wardrive.I.sourceGone(); // unplugged: the wardrive it was feeding ends and is saved
@@ -354,8 +372,10 @@ class App {
           // at once)
           await _bleUp?.cancel();
           _bleUp = b.link.state.where((up) => up).listen((_) {
-            if (usb == null && identical(ble, b)) {
+            if (usb?.link.open != true && identical(ble, b)) {
+              rewire();
               Future.delayed(const Duration(milliseconds: 150), () async {
+                if (usb?.link.open == true || !identical(ble, b)) return;
                 await Board.I.probe();
                 if (s.quickSilence && Board.I.attached && Board.I.buzzerOn != false) {
                   unawaited(Board.I.setAudio(buzzer: false, led: Board.I.ledOn ?? true));
@@ -369,9 +389,9 @@ class App {
                   await Board.I.mcpStatus();
                 }
                 // a board picked while its name was hidden: its own name, from the board
-                if (s.bleName == hiddenBoardName && usb == null && identical(ble, b)) unawaited(_bleOwnName(b));
+                if (s.bleName == hiddenBoardName && usb?.link.open != true && identical(ble, b)) unawaited(_bleOwnName(b));
                 // everything else it holds, and the catches it made while nothing was linked
-                if (usb == null && identical(ble, b)) unawaited(ReconSync.I.linked(b));
+                if (usb?.link.open != true && identical(ble, b)) unawaited(ReconSync.I.linked(b));
               });
             }
           });
@@ -439,7 +459,9 @@ class App {
 
   /// Points the parts that follow one connection at the right one, when that changes.
   void rewire() {
-    final l = link, bo = board ?? dash, fp = local ?? dash;
+    final l = link;
+    final Backend? bo = board ?? (s.useDash ? dash : null);
+    final fp = local ?? dash;
     if (!identical(l, _wiredLink)) {
       _wiredLink = l;
       Wardrive.I.attach(l);
@@ -452,12 +474,17 @@ class App {
     // the board on the phone feeds the lists too while the dashboard is the main source
     final side = local;
     Wardrive.I.attachSide(side != null && !identical(side, l) ? side.console : null);
-    if (!identical(bo, _wiredBoard)) {
+    if (bo == null) {
+      if (_wiredBoard != null || Board.I.hasBackend) {
+        _wiredBoard = null;
+        Board.I.detach();
+      }
+    } else if (!identical(bo, _wiredBoard)) {
       final moved = _wiredBoard != null;
       _wiredBoard = bo;
       Board.I.attach(bo);
       // moved past a receiver to the node over Bluetooth: ask the new one what it is
-      if (moved && bo is LocalMesh) Future.delayed(const Duration(milliseconds: 500), Board.I.probe);
+      if (moved && bo is LocalMesh && bo.link.open) Future.delayed(const Duration(milliseconds: 500), Board.I.probe);
     }
     if (!identical(fp, _wiredFpv)) {
       _wiredFpv = fp;
@@ -557,19 +584,34 @@ Future<void> setQuickSilence(bool silent) async {
     }
     s.quickSilence = true;
     m.setMuteAll(true);
+    await s.save();
     if (b.attached) {
-      unawaited(b.setAudio(buzzer: false, led: b.ledOn ?? true));
+      final res = await b.setAudio(buzzer: false, led: b.ledOn ?? true);
+      m.toast(
+        res.ok
+            ? 'Phone & board silenced (confirmed)'
+            : 'Phone silenced; board did not confirm: ${res.error}',
+      );
+    } else {
+      m.toast('Phone silenced (board offline)');
     }
   } else {
     final restoreBuz = s.preSilenceBoardBuzzer ?? true;
     s.quickSilence = false;
     s.preSilenceBoardBuzzer = null;
     m.setMuteAll(false);
+    await s.save();
     if (b.attached) {
-      unawaited(b.setAudio(buzzer: restoreBuz, led: b.ledOn ?? true));
+      final res = await b.setAudio(buzzer: restoreBuz, led: b.ledOn ?? true);
+      m.toast(
+        res.ok
+            ? 'Unmuted (board buzzer ${restoreBuz ? 'on' : 'off'}, confirmed)'
+            : 'Phone unmuted; board did not confirm: ${res.error}',
+      );
+    } else {
+      m.toast('Phone unmuted');
     }
   }
-  await s.save();
 }
 
 Future<void> main() async {
@@ -1081,13 +1123,152 @@ class _ShellState extends State<Shell> with SingleTickerProviderStateMixin {
   }
 }
 
-/// Clean understated top bar shared across tabs and pushed pages.
-class ReconFrame extends StatelessWidget {
+/// Clean understated top bar shared across tabs and pushed pages, with live board RX freshness and tail strip.
+class ReconFrame extends StatefulWidget {
   const ReconFrame({super.key, required this.pulse, required this.body, this.leading, this.trailing, this.banner = false});
   final Animation<double> pulse;
   final Widget body;
   final Widget? leading, trailing;
   final bool banner;
+
+  @override
+  State<ReconFrame> createState() => _ReconFrameState();
+}
+
+class _ReconFrameState extends State<ReconFrame> {
+  Timer? _rxTimer;
+
+  @override
+  void initState() {
+    super.initState();
+    Board.I.addListener(_syncRxTimer);
+    _syncRxTimer();
+  }
+
+  @override
+  void dispose() {
+    Board.I.removeListener(_syncRxTimer);
+    _rxTimer?.cancel();
+    _rxTimer = null;
+    super.dispose();
+  }
+
+  void _syncRxTimer() {
+    if (Board.I.attached) {
+      _rxTimer ??= Timer.periodic(const Duration(seconds: 1), (_) {
+        if (!mounted || !Board.I.attached) {
+          _rxTimer?.cancel();
+          _rxTimer = null;
+          return;
+        }
+        setState(() {});
+      });
+    } else if (_rxTimer != null) {
+      _rxTimer!.cancel();
+      _rxTimer = null;
+    }
+  }
+
+  void _openLiveTail(BuildContext context) {
+    showSheet<void>(
+      context: context,
+      builder: (ctx) => ListenableBuilder(
+        listenable: Board.I,
+        builder: (ctx, _) {
+          final b = Board.I;
+          final items = b.lines.items.take(30).toList();
+          final age = b.rxAgeSeconds;
+          final fresh = !b.attached
+              ? 'Offline'
+              : age == null
+              ? 'Waiting for data'
+              : age <= 2
+              ? 'Updated just now'
+              : 'Last line ${age}s ago';
+          return SafeArea(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(
+                    children: [
+                      Text('Live Board Feed', style: T.h2),
+                      if (b.viaLabel.isNotEmpty) ...[
+                        const SizedBox(width: 8),
+                        Tag(b.viaLabel, color: C.soft),
+                      ],
+                      const Spacer(),
+                      Text('${b.lineCount} lines · $fresh', style: T.meta),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  Container(
+                    constraints: const BoxConstraints(maxHeight: 280),
+                    decoration: BoxDecoration(
+                      color: C.bg,
+                      borderRadius: BorderRadius.circular(3),
+                      border: Border.all(color: C.line),
+                    ),
+                    child: items.isEmpty
+                        ? const Padding(
+                            padding: EdgeInsets.all(20),
+                            child: Text('No board output received yet.', style: T.meta, textAlign: TextAlign.center),
+                          )
+                        : ListView.builder(
+                            padding: const EdgeInsets.all(10),
+                            shrinkWrap: true,
+                            itemCount: items.length,
+                            itemBuilder: (_, i) {
+                              final line = items[i];
+                              return Padding(
+                                padding: const EdgeInsets.symmetric(vertical: 1.5),
+                                child: Text(
+                                  line.line,
+                                  style: T.code.copyWith(fontSize: 11, color: consoleColor(line)),
+                                ),
+                              );
+                            },
+                          ),
+                  ),
+                  const SizedBox(height: 12),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Btn(
+                          'OUI-SPY Doctor',
+                          icon: Ph.firstAid,
+                          expand: true,
+                          onTap: () {
+                            Navigator.of(ctx).pop();
+                            Navigator.of(context).push(MaterialPageRoute(builder: (_) => const DoctorView()));
+                          },
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Btn(
+                          'Full Console',
+                          icon: Ph.terminalWindow,
+                          kind: BtnKind.ghost,
+                          expand: true,
+                          onTap: () {
+                            Navigator.of(ctx).pop();
+                            Navigator.of(context).push(MaterialPageRoute(builder: (_) => const ConsoleView()));
+                          },
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -1100,8 +1281,34 @@ class ReconFrame extends StatelessWidget {
         final connected = b.attached;
         final tracking = b.isTracking;
         final silenced = s.quickSilence || m.muteAll;
-        final dotColor = tracking ? C.green : (connected ? C.amber : C.muted);
-        final statusText = tracking ? 'Tracking' : (connected ? 'Connected' : 'Offline');
+        final age = connected ? b.rxAgeSeconds : null;
+        final quiet = age != null && age > 12;
+        final ageTag = age == null ? 'no rx' : (age <= 2 ? 'live' : '${age}s');
+        final baseLabel = tracking ? 'Tracking' : 'Connected';
+        final dotColor = !connected
+            ? C.muted
+            : quiet
+            ? C.amber
+            : (tracking || age != null ? C.green : C.amber);
+        final statusText = !connected
+            ? 'Offline'
+            : quiet
+            ? 'Quiet ${age}s'
+            : '$baseLabel · $ageTag';
+
+        final tailSummary = b.lastRxSummary;
+        final tailColor = tailSummary.isEmpty
+            ? C.muted
+            : tailSummary.startsWith('OK ')
+            ? C.green
+            : tailSummary.startsWith('ERR ')
+            ? C.red
+            : C.soft;
+        final tailDotColor = age != null && age <= 3
+            ? C.green
+            : quiet
+            ? C.amber
+            : (age != null ? C.accent : C.muted);
 
         return SafeArea(
           bottom: false,
@@ -1116,8 +1323,8 @@ class ReconFrame extends StatelessWidget {
                 ),
                 child: Row(
                   children: [
-                    if (leading != null) ...[
-                      leading!,
+                    if (widget.leading != null) ...[
+                      widget.leading!,
                       const SizedBox(width: 4),
                     ] else ...[
                       const SizedBox(width: 6),
@@ -1128,7 +1335,7 @@ class ReconFrame extends StatelessWidget {
                       const SizedBox(width: 10),
                       InkWell(
                         borderRadius: BorderRadius.circular(3),
-                        onTap: () => liteTab.value = 2,
+                        onTap: connected ? () => _openLiveTail(context) : () => liteTab.value = 2,
                         child: Container(
                           padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                           decoration: BoxDecoration(
@@ -1148,9 +1355,9 @@ class ReconFrame extends StatelessWidget {
                       ),
                     ],
                     const Spacer(),
-                    if (trailing != null)
-                      trailing!
-                    else if (leading == null) ...[
+                    if (widget.trailing != null)
+                      widget.trailing!
+                    else if (widget.leading == null) ...[
                       if (silenced)
                         Padding(
                           padding: const EdgeInsets.only(right: 4),
@@ -1213,9 +1420,42 @@ class ReconFrame extends StatelessWidget {
                   ],
                 ),
               ),
-              if (banner && m.alertsUnacked > 0 && m.alerts.isNotEmpty)
-                Padding(padding: const EdgeInsets.only(top: 8), child: _AlertBanner(pulse: pulse)),
-              Expanded(child: body),
+              if (widget.leading == null && connected)
+                InkWell(
+                  onTap: () => _openLiveTail(context),
+                  child: Container(
+                    height: 26,
+                    padding: const EdgeInsets.symmetric(horizontal: 12),
+                    decoration: const BoxDecoration(
+                      color: C.panel,
+                      border: Border(bottom: BorderSide(color: C.line)),
+                    ),
+                    child: Row(
+                      children: [
+                        Container(width: 5, height: 5, decoration: BoxDecoration(color: tailDotColor, shape: BoxShape.circle)),
+                        const SizedBox(width: 7),
+                        Text(
+                          'RX #${b.lineCount} · ${age == null ? 'waiting' : (age <= 2 ? 'live' : '${age}s')}',
+                          style: T.code.copyWith(fontSize: 10.5, color: C.muted),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            tailSummary.isEmpty ? 'Waiting for board traffic...' : tailSummary,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: T.code.copyWith(fontSize: 10.5, color: tailColor),
+                          ),
+                        ),
+                        const SizedBox(width: 4),
+                        const Icon(Ph.caretRight, size: 12, color: C.muted),
+                      ],
+                    ),
+                  ),
+                ),
+              if (widget.banner && m.alertsUnacked > 0 && m.alerts.isNotEmpty)
+                Padding(padding: const EdgeInsets.only(top: 8), child: _AlertBanner(pulse: widget.pulse)),
+              Expanded(child: widget.body),
             ],
           ),
         );

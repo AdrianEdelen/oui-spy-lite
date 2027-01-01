@@ -75,8 +75,8 @@ class _DoctorViewState extends State<DoctorView> {
   Future<void> _testPip() async {
     final b = Board.I;
     if (!b.attached || !b.hasLiteFw) return;
-    await b.setBuzzVol(b.buzzVol ?? 45, pip: true);
-    App.I.m.toast('Sent buzzer test pip');
+    final res = await b.setBuzzVol(b.buzzVol ?? 45, pip: true);
+    App.I.m.toast(res.ok ? 'Buzzer test pip confirmed' : 'Board did not confirm pip: ${res.error}');
   }
 
   void _toggleCycle() {
@@ -114,19 +114,27 @@ class _DoctorViewState extends State<DoctorView> {
     if (!b.attached) return;
     final prevLed = b.ledOn ?? true;
     final buz = b.buzzerOn ?? true;
-    await b.setAudio(buzzer: buz, led: !prevLed);
+    final res1 = await b.setAudio(buzzer: buz, led: !prevLed);
+    if (!res1.ok) {
+      App.I.m.toast('Board did not confirm LED blink: ${res1.error}');
+      return;
+    }
     await Future<void>.delayed(const Duration(milliseconds: 650));
     if (!mounted) return;
-    await b.setAudio(buzzer: buz, led: prevLed);
-    App.I.m.toast('LED blink test sent');
+    final res2 = await b.setAudio(buzzer: buz, led: prevLed);
+    App.I.m.toast(res2.ok ? 'LED blink confirmed' : 'Board did not confirm LED restore: ${res2.error}');
   }
 
   Future<void> _syncMask() async {
     final b = Board.I;
     if (!b.attached || !b.hasLiteFw) return;
     final mask = Board.catMaskFromSettings(App.I.s);
-    await b.syncBuzzCatsMask(mask);
-    App.I.m.toast('Synced mute mask (0x${mask.toRadixString(16).padLeft(2, '0')})');
+    final res = await b.syncBuzzCatsMask(mask);
+    if (!res.ok) {
+      App.I.m.toast('Board did not confirm mute mask: ${res.error}');
+      return;
+    }
+    App.I.m.toast('Synced mute mask (0x${mask.toRadixString(16).padLeft(2, '0')}, confirmed)');
     await _run();
   }
 

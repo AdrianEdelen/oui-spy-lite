@@ -2759,6 +2759,20 @@ class Wardrive extends ChangeNotifier {
 
   static Future<void> _write(File f, String body) => writeWhole(f, body);
 
+  /// Cancels periodic background timers started by [attach] so tests leave no pending timers.
+  @visibleForTesting
+  void cancelTimersForTest() {
+    _sub?.cancel();
+    _sub = null;
+    _gps?.cancel();
+    _poll?.cancel();
+    _save?.cancel();
+    _ping?.cancel();
+    _idle?.cancel();
+    _gps = _poll = _save = _ping = _idle = null;
+    _backend = null;
+  }
+
   @override
   void dispose() {
     _sub?.cancel();

@@ -31,6 +31,7 @@ class Console {
 
 abstract class Backend {
   String get label;
+  bool get connected => true;
   Future<void> start();
   Future<void> stop();
 

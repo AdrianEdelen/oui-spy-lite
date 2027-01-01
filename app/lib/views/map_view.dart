@@ -2579,7 +2579,7 @@ class _MapViewState extends State<MapView> with TickerProviderStateMixin {
                     () => _savePrefs(() => prefs.dets = (prefs.dets + 1) % 3),
                     n: prefs.dets > 0 ? d.flagged : null,
                   ),
-                  _chip('Rides', Ph.downloadSimple, false, () => _showRidesSheet(context), lit: false),
+                  _chip('Sessions', Ph.downloadSimple, false, () => _showSessionsSheet(context), lit: false),
                   if (air) GestureDetector(key: const ValueKey('car-maptab-adsb'), onLongPress: () => openAircraft(context),
                     child: _chip('ADS-B', Ph.airplaneTilt, AirFeed.I.show, toggleAircraft)),
                   if (sea) GestureDetector(key: const ValueKey('car-maptab-ais'), onLongPress: () => openAircraft(context, marine: true),
@@ -3181,7 +3181,7 @@ class PilotPin extends StatelessWidget {
   );
 }
 
-Future<void> _showRidesSheet(BuildContext context) async {
+Future<void> _showSessionsSheet(BuildContext context) async {
   final sessions = Wardrive.I.sessions.values.toList()..sort((a, b) => b.start.compareTo(a.start));
   await showModalBottomSheet<void>(
     context: context,
@@ -3199,7 +3199,7 @@ Future<void> _showRidesSheet(BuildContext context) async {
             children: [
               Row(
                 children: [
-                  Text('Recorded rides', style: T.h2),
+                  Text('Recorded sessions', style: T.h2),
                   const Spacer(),
                   IconButton(
                     icon: const Icon(Ph.x, size: 18, color: C.muted),
@@ -3212,7 +3212,7 @@ Future<void> _showRidesSheet(BuildContext context) async {
                 Padding(
                   padding: const EdgeInsets.symmetric(vertical: 28),
                   child: Text(
-                    'No recorded rides yet. Start Tracking on the Track tab to log GPS points and detections.',
+                    'No recorded sessions yet. Start Tracking on the Track tab to log GPS points and detections.',
                     textAlign: TextAlign.center,
                     style: T.body.copyWith(color: C.muted),
                   ),

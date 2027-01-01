@@ -251,7 +251,7 @@ void setFollowMine(String mac, bool mine) {
   unawaited(s.save());
 }
 
-/// Marks [mac] as a known device (e.g., a friend's AirTag): alerts silenced and excluded from
+/// Marks [mac] as a known device: alerts silenced and excluded from
 /// Following-you without labeling it yours.
 void setKnownDevice(String mac, bool known) {
   final s = App.I.s;

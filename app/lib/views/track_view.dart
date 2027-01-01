@@ -156,9 +156,15 @@ class _TrackViewState extends State<TrackView> {
 
   Future<void> _toggleTrack() async {
     if (_busy) return;
+    final target = !Board.I.isTracking;
     setState(() => _busy = true);
     try {
-      await Board.I.setTracking(!Board.I.isTracking);
+      final res = await Board.I.setTracking(target);
+      App.I.m.toast(
+        res.ok
+            ? (target ? 'Tracking started (confirmed)' : 'Tracking paused (confirmed)')
+            : 'Board did not confirm: ${res.error}',
+      );
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -171,6 +177,7 @@ class _TrackViewState extends State<TrackView> {
       return;
     }
     int vol = (b.buzzVol ?? 45).clamp(0, 100);
+    bool busy = false;
     showSheet(
       context: context,
       builder: (c) => StatefulBuilder(
@@ -184,6 +191,10 @@ class _TrackViewState extends State<TrackView> {
                 Row(
                   children: [
                     const Expanded(child: Text('Board Buzzer Volume', style: TextStyle(fontFamily: sans, fontSize: 16, fontWeight: FontWeight.w600, color: C.text))),
+                    if (busy) ...[
+                      const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2)),
+                      const SizedBox(width: 8),
+                    ],
                     Text('$vol%', style: T.code.copyWith(color: C.text, fontSize: 14)),
                   ],
                 ),
@@ -193,17 +204,52 @@ class _TrackViewState extends State<TrackView> {
                   min: 0,
                   max: 100,
                   divisions: 20,
-                  onChanged: (v) => setSheet(() => vol = v.round()),
-                  onChangeEnd: (v) => unawaited(b.setBuzzVol(v.round(), pip: true)),
+                  onChanged: busy ? null : (v) => setSheet(() => vol = v.round()),
+                  onChangeEnd: busy
+                      ? null
+                      : (v) async {
+                          final target = v.round();
+                          setSheet(() {
+                            vol = target;
+                            busy = true;
+                          });
+                          final res = await b.setBuzzVol(target, pip: true);
+                          if (res.ok) {
+                            App.I.m.toast('Board volume set to ${b.buzzVol ?? target}% (confirmed)');
+                          } else {
+                            App.I.m.toast('Board did not confirm volume: ${res.error}');
+                          }
+                          if (c.mounted) {
+                            setSheet(() {
+                              busy = false;
+                              vol = (b.buzzVol ?? 45).clamp(0, 100);
+                            });
+                          }
+                        },
                 ),
                 const SizedBox(height: 8),
                 Row(
                   children: [
-                    Expanded(child: Btn('Test Flock', icon: Ph.videoCamera, onTap: () => unawaited(b.testBoardBeep('flock')))),
+                    Expanded(
+                      child: Btn('Test Flock', icon: Ph.videoCamera, onTap: () async {
+                        final res = await b.testBoardBeep('flock');
+                        if (!res.ok) App.I.m.toast('Board did not confirm test: ${res.error}');
+                      }),
+                    ),
                     const SizedBox(width: 8),
-                    Expanded(child: Btn('Test Police', icon: Ph.shieldWarning, onTap: () => unawaited(b.testBoardBeep('police')))),
+                    Expanded(
+                      child: Btn('Test Police', icon: Ph.shieldWarning, onTap: () async {
+                        final res = await b.testBoardBeep('police');
+                        if (!res.ok) App.I.m.toast('Board did not confirm test: ${res.error}');
+                      }),
+                    ),
                     const SizedBox(width: 8),
-                    Expanded(child: Btn('Test Follow', icon: Ph.warning, color: C.red, onTap: () => unawaited(b.testBoardBeep('follow')))),
+                    Expanded(
+                      child: Btn('Test Follow', icon: Ph.warning, color: C.red, onTap: () async {
+                        final res = await b.testBoardBeep('follow');
+                        if (!res.ok) App.I.m.toast('Board did not confirm test: ${res.error}');
+                      }),
+                    ),
                   ],
                 ),
               ],
@@ -234,7 +280,7 @@ class _TrackViewState extends State<TrackView> {
         final wd = Wardrive.I;
         final connected = b.attached;
         final tracking = b.isTracking;
-        final via = App.I.onCable ? 'USB' : 'Bluetooth';
+        final via = b.viaLabel;
         final followers = FollowLog.I.followingSince(clockNow() - 3600);
         final signals = mergedSignals(m, wd);
 
@@ -287,6 +333,10 @@ class _TrackViewState extends State<TrackView> {
 
   Widget _trackingCard(bool connected, bool tracking, String via, Board b, Model m, int signalCount) {
     if (!connected) {
+      final s = App.I.s;
+      final hint = (s.useBle && s.bleName.isNotEmpty)
+          ? 'Saved board: ${s.bleName} (offline). Power it on to reconnect over Bluetooth, or plug in via USB.'
+          : 'Connect over Bluetooth or USB to start scanning and GPS logging.';
       return Panel(
         margin: const EdgeInsets.fromLTRB(16, 12, 16, 4),
         child: Column(
@@ -300,7 +350,7 @@ class _TrackViewState extends State<TrackView> {
               ],
             ),
             const SizedBox(height: 6),
-            const Text('Connect over Bluetooth or USB to start scanning and GPS logging.', style: T.meta),
+            Text(hint, style: T.meta),
             const SizedBox(height: 12),
             Btn('Connect Board', icon: Ph.bluetooth, kind: BtnKind.filled, expand: true, onTap: () => liteTab.value = 2),
           ],
@@ -455,7 +505,7 @@ class _TrackViewState extends State<TrackView> {
     final s = App.I.s;
     if (m.alerts.isEmpty) {
       return const Center(
-        child: Padding(
+        child: SingleChildScrollView(
           padding: EdgeInsets.all(24),
           child: Empty('No alerts yet', body: 'Matches for Flock cameras, police gear, smart glasses, trackers, drones, and followers show up here.', icon: Ph.broadcast, color: C.muted),
         ),
@@ -578,7 +628,12 @@ class _TrackViewState extends State<TrackView> {
         ),
         Expanded(
           child: filtered.isEmpty
-              ? const Center(child: Empty('No signals yet', body: 'Nearby Wi-Fi, Bluetooth devices, and alerts appear here as you track.', icon: Ph.listBullets, color: C.muted))
+              ? const Center(
+                  child: SingleChildScrollView(
+                    padding: EdgeInsets.all(24),
+                    child: Empty('No signals yet', body: 'Nearby Wi-Fi, Bluetooth devices, and alerts appear here as you track.', icon: Ph.listBullets, color: C.muted),
+                  ),
+                )
               : ListView.separated(
                   padding: const EdgeInsets.only(bottom: 24),
                   itemCount: filtered.length,

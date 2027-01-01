@@ -98,6 +98,8 @@ class Dashboard implements FeedSource, Backend {
 
   @override
   String get label => 'dashboard';
+  @override
+  bool get connected => _running && c.up;
   bool get running => _running;
   String get base => _host.isEmpty ? '' : 'http://$_host:$_port';
   Map<String, String> get _headers => {'User-Agent': 'OUI-SPY-Mesh-Mobile', if (s.token.isNotEmpty) 'Cookie': 'ouispy_token=${s.token}'};
