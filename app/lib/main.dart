@@ -33,6 +33,7 @@ import 'data/mac_serial_port.dart';
 import 'data/macdb.dart';
 import 'data/model.dart';
 import 'data/recon_gps.dart';
+import 'data/repo_firmware.dart' show isNightlyBuild;
 import 'data/rid_lookup.dart';
 import 'data/saved_maps.dart' show showArea;
 import 'data/settings.dart';
@@ -676,7 +677,7 @@ class OuiSpyApp extends StatelessWidget {
   Widget build(BuildContext context) => ValueListenableBuilder<int>(
     valueListenable: reconTheme,
     builder: (context, _, _) => MaterialApp(
-      title: 'OUI-SPY Lite',
+      title: isNightlyBuild ? 'OUI-SPY Lite Nightly' : 'OUI-SPY Lite',
       debugShowCheckedModeBanner: false,
       theme: buildTheme(),
       themeAnimationStyle: AnimationStyle.noAnimation,

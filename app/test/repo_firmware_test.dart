@@ -322,4 +322,170 @@ void main() {
   test('Secrets.plainFallback is disabled on all platforms', () {
     expect(Secrets.plainFallback, isFalse);
   });
+
+  test('nightly channel fetches /releases/tags/nightly, parses channel/commit, and caches metadata', () async {
+    final manifestJson = jsonEncode({
+      'kind': 'ouispyblue',
+      'file': 'ouispyblue-lite.bin',
+      'size': realBinBytes.length,
+      'sha256': realSha,
+      'build': 'Dec 31 2026 21:59:23',
+      'chip': 9,
+      'elf': '5cd69d0b',
+      'tag': 'nightly',
+      'channel': 'nightly',
+      'commit': '95f158a',
+    });
+    final client = MockClient((req) async {
+      if (req.url.toString() == 'https://api.github.com/repos/AdrianEdelen/oui-spy-lite/releases/tags/nightly') {
+        return http.Response(
+          jsonEncode({
+            'tag_name': 'nightly',
+            'prerelease': true,
+            'html_url': 'https://github.com/AdrianEdelen/oui-spy-lite/releases/tag/nightly',
+            'assets': [
+              {
+                'name': 'firmware-manifest.json',
+                'size': manifestJson.length,
+                'browser_download_url': 'https://github.com/AdrianEdelen/oui-spy-lite/releases/download/nightly/firmware-manifest.json',
+              },
+              {
+                'name': 'ouispyblue-lite.bin',
+                'size': realBinBytes.length,
+                'browser_download_url': 'https://github.com/AdrianEdelen/oui-spy-lite/releases/download/nightly/ouispyblue-lite.bin',
+              },
+            ],
+          }),
+          200,
+        );
+      }
+      if (req.url.path.endsWith('/firmware-manifest.json')) {
+        return http.Response(manifestJson, 200);
+      }
+      if (req.url.path.endsWith('/ouispyblue-lite.bin')) {
+        return http.Response.bytes(realBinBytes, 200);
+      }
+      return http.Response('unexpected ${req.url}', 500);
+    });
+
+    final svc = makeService(client);
+    final rel = await svc.checkLatest(channel: FwChannel.nightly);
+    expect(rel, isNotNull);
+    expect(rel!.tag, 'nightly');
+    expect(rel.channel, 'nightly');
+    expect(rel.commit, '95f158a');
+    expect(rel.isPrerelease, isTrue);
+
+    await svc.downloadAndVerify(rel);
+    final cached = await svc.loadCached();
+    expect(cached, isNotNull);
+    expect(cached!.meta['channel'], 'nightly');
+    expect(cached.meta['commit'], '95f158a');
+    expect(RepoFwService.formatCachedTag(cached.meta), 'nightly (95f158a)');
+  });
+
+  test('nightly channel 404 falls back to first non-draft prerelease or returns null when only stable exist', () async {
+    final manifestJson = jsonEncode({
+      'kind': 'ouispyblue',
+      'file': 'ouispyblue-lite.bin',
+      'size': realBinBytes.length,
+      'sha256': realSha,
+      'tag': 'v0.4.0-rc.1',
+      'channel': 'nightly',
+      'commit': 'abcdef1',
+    });
+    final clientWithPre = MockClient((req) async {
+      if (req.url.path.endsWith('/releases/tags/nightly')) return http.Response('Not Found', 404);
+      if (req.url.path.endsWith('/releases')) {
+        return http.Response(
+          jsonEncode([
+            {'tag_name': 'v0.5.0-draft', 'draft': true, 'prerelease': true, 'assets': []},
+            {'tag_name': 'v0.3.0', 'draft': false, 'prerelease': false, 'assets': []},
+            {
+              'tag_name': 'v0.4.0-rc.1',
+              'draft': false,
+              'prerelease': true,
+              'assets': [
+                {
+                  'name': 'firmware-manifest.json',
+                  'size': manifestJson.length,
+                  'browser_download_url': 'https://github.com/AdrianEdelen/oui-spy-lite/releases/download/v0.4.0-rc.1/firmware-manifest.json',
+                },
+                {
+                  'name': 'ouispyblue-lite.bin',
+                  'size': realBinBytes.length,
+                  'browser_download_url': 'https://github.com/AdrianEdelen/oui-spy-lite/releases/download/v0.4.0-rc.1/ouispyblue-lite.bin',
+                },
+              ],
+            },
+          ]),
+          200,
+        );
+      }
+      if (req.url.path.endsWith('/firmware-manifest.json')) return http.Response(manifestJson, 200);
+      return http.Response('unexpected ${req.url}', 500);
+    });
+    final rel = await makeService(clientWithPre).checkLatest(channel: FwChannel.nightly);
+    expect(rel, isNotNull);
+    expect(rel!.tag, 'v0.4.0-rc.1');
+    expect(rel.isPrerelease, isTrue);
+
+    final clientStableOnly = MockClient((req) async {
+      if (req.url.path.endsWith('/releases/tags/nightly')) return http.Response('Not Found', 404);
+      if (req.url.path.endsWith('/releases')) {
+        return http.Response(
+          jsonEncode([
+            {'tag_name': 'v0.3.0', 'draft': false, 'prerelease': false, 'assets': []},
+          ]),
+          200,
+        );
+      }
+      return http.Response('unexpected ${req.url}', 500);
+    });
+    expect(await makeService(clientStableOnly).checkLatest(channel: FwChannel.nightly), isNull);
+  });
+
+  test('nightly channel 403 rate limit falls back to direct nightly firmware-manifest.json', () async {
+    final client = MockClient((req) async {
+      if (req.url.host == 'api.github.com') return http.Response('rate limit exceeded', 403);
+      if (req.url.toString() == 'https://github.com/AdrianEdelen/oui-spy-lite/releases/download/nightly/firmware-manifest.json') {
+        return http.Response(
+          jsonEncode({
+            'tag': 'nightly',
+            'file': 'ouispyblue-lite.bin',
+            'size': realBinBytes.length,
+            'sha256': realSha,
+            'build': 'Dec 31 2026 21:59:23',
+            'chip': 9,
+            'elf': '5cd69d0b',
+            'channel': 'nightly',
+            'commit': '95f158a',
+          }),
+          200,
+        );
+      }
+      return http.Response('unexpected ${req.url}', 500);
+    });
+    final rel = await makeService(client).checkLatest(channel: FwChannel.nightly);
+    expect(rel, isNotNull);
+    expect(rel!.tag, 'nightly');
+    expect(rel.channel, 'nightly');
+    expect(rel.commit, '95f158a');
+    expect(rel.isPrerelease, isTrue);
+    expect(rel.assetUrl.toString(), 'https://github.com/AdrianEdelen/oui-spy-lite/releases/download/nightly/ouispyblue-lite.bin');
+  });
+
+  test('getChannel and setChannel persist via injected hooks', () async {
+    var stored = FwChannel.stable;
+    final svc = RepoFwService(
+      cacheDir: () async => tmpDir,
+      readChannel: () async => stored,
+      writeChannel: (c) async => stored = c,
+    );
+    expect(await svc.getChannel(), FwChannel.stable);
+    await svc.setChannel(FwChannel.nightly);
+    expect(await svc.getChannel(), FwChannel.nightly);
+    expect(RepoFwService.formatCachedTag({'tag': 'nightly', 'commit': '95f158a1234'}), 'nightly (95f158a)');
+    expect(RepoFwService.formatCachedTag({'tag': 'v0.3.0', 'commit': '95f158a'}), 'v0.3.0');
+  });
 }

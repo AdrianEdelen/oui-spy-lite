@@ -93,3 +93,9 @@ To sign CI APKs consistently so future releases upgrade in place without uninsta
 - `ANDROID_KEY_PASSWORD`
 
 Without those secrets, CI falls back to debug signing.
+
+### Release Channels (`main` vs `nightly`)
+- **`main` (Stable):** Tagged `v*` releases publish `OUI-SPY Lite` (`com.ouispy.lite`) and mark the GitHub Release as **Latest**.
+- **`nightly` (Exploratory pre-release):** Branched off `main` for trying pending or exploratory features before graduating them back to `main`. `.github/workflows/nightly.yml` triggers only on pushes to `nightly` (ignoring pure doc edits) or manual dispatch, skips builds when the commit SHA already matches the `nightly` tag, and updates a single rolling **Pre-release** (`nightly`) without affecting **Latest**.
+- **Side-by-side Android installs:** Nightly APKs build with `APP_CHANNEL=nightly` as **`OUI-SPY Lite Nightly`** (`com.ouispy.lite.nightly`) with a monotonic timestamp `versionCode`, so Stable and Nightly install side by side with separate app data.
+- **In-app firmware switching:** Both Stable and Nightly builds expose **Stable / Nightly** channel switching inside **Settings → OUI-SPY Board → OUI-SPY Lite Firmware** to fetch and flash either channel's firmware cleanly.

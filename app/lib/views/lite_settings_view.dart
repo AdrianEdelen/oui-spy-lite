@@ -59,7 +59,7 @@ class _LiteSettingsViewState extends State<LiteSettingsView> {
     });
     RepoFwService.I.loadCached().then((c) {
       if (!mounted || c == null) return;
-      setState(() => _cachedTag = '${c.meta['tag'] ?? ''}');
+      setState(() => _cachedTag = RepoFwService.formatCachedTag(c.meta));
     });
   }
 
@@ -284,7 +284,7 @@ class _LiteSettingsViewState extends State<LiteSettingsView> {
       MaterialPageRoute(builder: (_) => const LiteFirmwareView()),
     );
     final c = await RepoFwService.I.loadCached();
-    if (mounted) setState(() => _cachedTag = '${c?.meta['tag'] ?? ''}');
+    if (mounted) setState(() => _cachedTag = c == null ? '' : RepoFwService.formatCachedTag(c.meta));
   }
 
   bool _phoneCatVal(String cat) => switch (cat) {
@@ -875,6 +875,14 @@ class _LiteSettingsViewState extends State<LiteSettingsView> {
                 ),
               ],
             ),
+            if (isNightlyBuild)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(20, 12, 20, 0),
+                child: Text(
+                  'Channel: Nightly${appBuildSha.isNotEmpty ? ' · $appBuildSha' : ''}',
+                  style: T.meta,
+                ),
+              ),
           ],
         );
       },

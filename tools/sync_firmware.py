@@ -53,7 +53,12 @@ def extract_build_stamp(data: bytes) -> str:
     return best_str
 
 
-def validate_and_describe(bin_path: pathlib.Path, tag: str | None) -> dict:
+def validate_and_describe(
+    bin_path: pathlib.Path,
+    tag: str | None,
+    channel: str | None = None,
+    commit: str | None = None,
+) -> dict:
     if not bin_path.is_file():
         raise SystemExit(f"ERROR: firmware binary not found: {bin_path}")
     data = bin_path.read_bytes()
@@ -91,6 +96,10 @@ def validate_and_describe(bin_path: pathlib.Path, tag: str | None) -> dict:
     }
     if tag:
         info["tag"] = tag
+    if channel:
+        info["channel"] = channel
+    if commit:
+        info["commit"] = commit
     return info
 
 
@@ -117,14 +126,26 @@ def main() -> int:
         default="",
         help="Optional release version tag (e.g. v0.1.0)",
     )
+    ap.add_argument(
+        "--channel",
+        default="",
+        help="Optional release channel (e.g. stable or nightly)",
+    )
+    ap.add_argument(
+        "--commit",
+        default="",
+        help="Optional git commit SHA (e.g. 7-char short SHA)",
+    )
     args = ap.parse_args()
 
     bin_path = pathlib.Path(args.bin).resolve()
     app_fw_dir = pathlib.Path(args.app_dir).resolve() / "assets/firmware"
     dist_dir = pathlib.Path(args.dist_dir).resolve()
     tag = args.tag.strip() or None
+    channel = args.channel.strip() or None
+    commit = args.commit.strip() or None
 
-    info = validate_and_describe(bin_path, tag)
+    info = validate_and_describe(bin_path, tag, channel=channel, commit=commit)
 
     app_fw_dir.mkdir(parents=True, exist_ok=True)
     app_bin = app_fw_dir / "ouispyblue.bin"
@@ -140,6 +161,10 @@ def main() -> int:
     }
     if tag:
         bundled_entry["tag"] = tag
+    if channel:
+        bundled_entry["channel"] = channel
+    if commit:
+        bundled_entry["commit"] = commit
     app_manifest = app_fw_dir / "manifest.json"
     app_manifest.write_text(json.dumps({"ouispyblue": bundled_entry}, indent=1) + "\n", encoding="utf-8")
 
@@ -158,6 +183,10 @@ def main() -> int:
     }
     if tag:
         dist_manifest_data["tag"] = tag
+    if channel:
+        dist_manifest_data["channel"] = channel
+    if commit:
+        dist_manifest_data["commit"] = commit
     dist_manifest = dist_dir / "firmware-manifest.json"
     dist_manifest.write_text(json.dumps(dist_manifest_data, indent=1) + "\n", encoding="utf-8")
 
@@ -168,6 +197,10 @@ def main() -> int:
     print(f"  elf:    {info['elf']}")
     if tag:
         print(f"  tag:    {tag}")
+    if channel:
+        print(f"  channel:{' '}{channel}")
+    if commit:
+        print(f"  commit: {commit}")
     return 0
 
 

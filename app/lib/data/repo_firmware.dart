@@ -11,15 +11,38 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'blue_modes.dart' show ouispyBlueKind;
 import 'firmware.dart';
 import 'secrets.dart';
+import 'updater.dart' show appVersion;
 import 'whole_file.dart' show writeWhole;
 
 const liteDefaultRepo = 'AdrianEdelen/oui-spy-lite';
 const liteRepoPrefKey = 'lite_fw_repo';
+const liteChannelPrefKey = 'lite_fw_channel';
 const liteTokenSecretKey = 'lite_gh_token';
+const appBuildChannel = String.fromEnvironment('APP_CHANNEL', defaultValue: 'stable');
+const appBuildSha = String.fromEnvironment('APP_BUILD_SHA', defaultValue: '');
+const bool isNightlyBuild = appBuildChannel == 'nightly';
 const _maxManifestBytes = 256 * 1024;
 const _maxFirmwareBytes = 4 * 1024 * 1024; // 4 MB safety cap (OTA slot is 3.2 MB)
 final _repoPat = RegExp(r'^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$');
 final _shaPat = RegExp(r'^[0-9a-f]{64}$');
+final _commitPat = RegExp(r'^[0-9a-fA-F]{7,40}$');
+
+enum FwChannel {
+  stable('stable', 'Stable'),
+  nightly('nightly', 'Nightly');
+
+  const FwChannel(this.wire, this.label);
+  final String wire;
+  final String label;
+
+  static FwChannel? fromWire(String? raw) => switch (raw?.trim().toLowerCase()) {
+    'stable' => FwChannel.stable,
+    'nightly' => FwChannel.nightly,
+    _ => null,
+  };
+}
+
+FwChannel get defaultFwChannel => isNightlyBuild ? FwChannel.nightly : FwChannel.stable;
 
 /// HTTPS strictly to GitHub hosts on standard port 443 with no userInfo.
 bool isAllowedGithubUri(Uri u) {
@@ -49,6 +72,9 @@ class RepoFwRelease {
     this.releaseUrl = '',
     this.appApkUrl,
     this.appApkName,
+    this.channel = 'stable',
+    this.commit = '',
+    this.isPrerelease = false,
   });
 
   final String tag;
@@ -63,6 +89,9 @@ class RepoFwRelease {
   final String releaseUrl;
   final Uri? appApkUrl;
   final String? appApkName;
+  final String channel;
+  final String commit;
+  final bool isPrerelease;
 }
 
 /// Fetches, verifies (SHA-256 + FwImage.parse), and caches OUI-SPY Lite firmware
@@ -73,12 +102,16 @@ class RepoFwService {
     Future<Directory> Function()? cacheDir,
     Future<String> Function()? readRepo,
     Future<void> Function(String repo)? writeRepo,
+    Future<FwChannel> Function()? readChannel,
+    Future<void> Function(FwChannel channel)? writeChannel,
     Future<String> Function()? readToken,
     Future<void> Function(String token)? writeToken,
   }) : _client = client ?? http.Client(),
        _cacheDir = cacheDir ?? _defaultCacheDir,
        _readRepo = readRepo ?? _defaultReadRepo,
        _writeRepo = writeRepo ?? _defaultWriteRepo,
+       _readChannel = readChannel ?? _defaultReadChannel,
+       _writeChannel = writeChannel ?? _defaultWriteChannel,
        _readToken = readToken ?? _defaultReadToken,
        _writeToken = writeToken ?? _defaultWriteToken;
 
@@ -88,6 +121,8 @@ class RepoFwService {
   final Future<Directory> Function() _cacheDir;
   final Future<String> Function() _readRepo;
   final Future<void> Function(String repo) _writeRepo;
+  final Future<FwChannel> Function() _readChannel;
+  final Future<void> Function(FwChannel channel) _writeChannel;
   final Future<String> Function() _readToken;
   final Future<void> Function(String token) _writeToken;
 
@@ -105,12 +140,37 @@ class RepoFwService {
     await p.setString(liteRepoPrefKey, repo);
   }
 
+  static Future<FwChannel> _defaultReadChannel() async {
+    try {
+      final p = await SharedPreferences.getInstance();
+      return FwChannel.fromWire(p.getString(liteChannelPrefKey)) ?? defaultFwChannel;
+    } catch (_) {
+      return defaultFwChannel;
+    }
+  }
+
+  static Future<void> _defaultWriteChannel(FwChannel channel) async {
+    final p = await SharedPreferences.getInstance();
+    await p.setString(liteChannelPrefKey, channel.wire);
+  }
+
   static Future<String> _defaultReadToken() async =>
       ((await Secrets.get(Secrets.store, liteTokenSecretKey)) ?? '').trim();
 
   static Future<void> _defaultWriteToken(String token) async {
     final clean = token.trim();
     await Secrets.put(Secrets.store, liteTokenSecretKey, clean);
+  }
+
+  static String formatCachedTag(Map<String, dynamic> meta) {
+    final tag = '${meta['tag'] ?? ''}'.trim();
+    final commit = '${meta['commit'] ?? ''}'.trim();
+    if (tag.isEmpty) return '';
+    if (tag == 'nightly' && _commitPat.hasMatch(commit)) {
+      final short = commit.length > 7 ? commit.substring(0, 7) : commit;
+      return '$tag ($short)';
+    }
+    return tag;
   }
 
   Future<String> getRepo() async {
@@ -129,6 +189,10 @@ class RepoFwService {
       await _writeToken('');
     }
   }
+
+  Future<FwChannel> getChannel() => _readChannel();
+
+  Future<void> setChannel(FwChannel channel) => _writeChannel(channel);
 
   Future<String> getToken() async => (await _readToken()).trim();
 
@@ -149,7 +213,7 @@ class RepoFwService {
       }
       final req = http.Request('GET', cur)..followRedirects = false;
       req.headers['Accept'] = accept;
-      req.headers['User-Agent'] = 'OUI-SPY-Lite/0.3.0';
+      req.headers['User-Agent'] = 'OUI-SPY-Lite/$appVersion${isNightlyBuild ? '-nightly' : ''}';
       if (hop == 0 && token.isNotEmpty && cur.host.toLowerCase() == 'api.github.com') {
         req.headers['Authorization'] = 'Bearer $token';
       }
@@ -179,29 +243,43 @@ class RepoFwService {
     return out.takeBytes();
   }
 
-  Future<RepoFwRelease?> checkLatest({bool includePrereleases = false}) async {
+  Future<RepoFwRelease?> checkLatest({FwChannel? channel, bool includePrereleases = false}) async {
+    final ch = channel ?? await getChannel();
     final repo = await getRepo();
     final token = await getToken();
-    final apiUri = Uri.https('api.github.com', '/repos/$repo/releases/latest');
+    final isNightly = ch == FwChannel.nightly;
+    final apiUri = Uri.https(
+      'api.github.com',
+      isNightly ? '/repos/$repo/releases/tags/nightly' : '/repos/$repo/releases/latest',
+    );
     final res = await _sendGithubGet(apiUri, token: token, accept: 'application/vnd.github+json');
 
     if (res.statusCode == 200) {
       final raw = await _readBytesCapped(res, _maxManifestBytes * 4);
       final obj = jsonDecode(utf8.decode(raw));
       if (obj is! Map) throw const RepoFwError('Unreadable release JSON from GitHub');
-      return _parseReleaseJson(obj.cast<String, dynamic>(), repo: repo, token: token);
+      return _parseReleaseJson(obj.cast<String, dynamic>(), repo: repo, token: token, fallbackChannel: ch.wire);
     }
 
     await res.stream.drain<void>();
 
-    // Unauthenticated API rate limit fallback: direct latest release download URL.
+    // Unauthenticated API rate limit fallback: direct release manifest download URL.
     if ((res.statusCode == 403 || res.statusCode == 429) && token.isEmpty) {
-      return _checkLatestDirectSite(repo);
+      return _checkDirectSite(
+        repo,
+        manifestPath: isNightly
+            ? '/$repo/releases/download/nightly/firmware-manifest.json'
+            : '/$repo/releases/latest/download/firmware-manifest.json',
+        fallbackChannel: ch.wire,
+      );
     }
 
     if (res.statusCode == 404) {
-      // Maybe only prereleases exist, or no "latest" non-draft release yet.
-      final listUri = Uri.https('api.github.com', '/repos/$repo/releases', {'per_page': '10'});
+      final listUri = Uri.https(
+        'api.github.com',
+        '/repos/$repo/releases',
+        {'per_page': isNightly ? '15' : '10'},
+      );
       final lr = await _sendGithubGet(listUri, token: token, accept: 'application/vnd.github+json');
       if (lr.statusCode == 200) {
         final raw = await _readBytesCapped(lr, _maxManifestBytes * 8);
@@ -210,8 +288,17 @@ class RepoFwService {
           for (final item in list) {
             if (item is! Map) continue;
             if (item['draft'] == true) continue;
-            if (item['prerelease'] == true && !includePrereleases) continue;
-            final parsed = await _parseReleaseJson(item.cast<String, dynamic>(), repo: repo, token: token);
+            if (isNightly) {
+              if (item['prerelease'] != true) continue;
+            } else {
+              if (item['prerelease'] == true && !includePrereleases) continue;
+            }
+            final parsed = await _parseReleaseJson(
+              item.cast<String, dynamic>(),
+              repo: repo,
+              token: token,
+              fallbackChannel: ch.wire,
+            );
             if (parsed != null) return parsed;
           }
           return null;
@@ -232,8 +319,12 @@ class RepoFwService {
     throw RepoFwError('GitHub returned HTTP ${res.statusCode}');
   }
 
-  Future<RepoFwRelease?> _checkLatestDirectSite(String repo) async {
-    final uri = Uri.https('github.com', '/$repo/releases/latest/download/firmware-manifest.json');
+  Future<RepoFwRelease?> _checkDirectSite(
+    String repo, {
+    required String manifestPath,
+    required String fallbackChannel,
+  }) async {
+    final uri = Uri.https('github.com', manifestPath);
     final res = await _sendGithubGet(uri, token: '');
     if (res.statusCode != 200) {
       await res.stream.drain<void>();
@@ -249,6 +340,9 @@ class RepoFwService {
     if (!_shaPat.hasMatch(sha) || badSeg(tag) || badSeg(file)) {
       throw const RepoFwError('firmware-manifest.json has an invalid tag, file, or sha256');
     }
+    final ch = FwChannel.fromWire('${j['channel'] ?? ''}')?.wire ?? fallbackChannel;
+    final rawCommit = '${j['commit'] ?? ''}'.trim();
+    final commit = _commitPat.hasMatch(rawCommit) ? rawCommit : '';
     return RepoFwRelease(
       tag: tag,
       repo: repo,
@@ -259,6 +353,9 @@ class RepoFwService {
       build: '${j['build'] ?? ''}',
       elf: '${j['elf'] ?? ''}',
       releaseUrl: 'https://github.com/$repo/releases/tag/$tag',
+      channel: ch,
+      commit: commit,
+      isPrerelease: ch == 'nightly',
     );
   }
 
@@ -266,10 +363,12 @@ class RepoFwService {
     Map<String, dynamic> rel, {
     required String repo,
     required String token,
+    String fallbackChannel = 'stable',
   }) async {
     final tag = '${rel['tag_name'] ?? ''}'.trim();
     final publishedAt = '${rel['published_at'] ?? ''}'.trim();
     final releaseUrl = '${rel['html_url'] ?? 'https://github.com/$repo/releases/tag/$tag'}';
+    final isPrerelease = rel['prerelease'] == true;
     final rawAssets = rel['assets'];
     if (rawAssets is! List) return null;
 
@@ -309,6 +408,8 @@ class RepoFwService {
     int? size = (fwAsset['size'] as num?)?.toInt();
     String build = '';
     String elf = '';
+    String channel = isPrerelease ? 'nightly' : fallbackChannel;
+    String commit = '';
 
     if (manifestAsset != null) {
       final mu = assetUriOf(manifestAsset);
@@ -326,6 +427,9 @@ class RepoFwService {
           size = (j['size'] as num?)?.toInt() ?? size;
           build = '${j['build'] ?? ''}';
           elf = '${j['elf'] ?? ''}';
+          channel = FwChannel.fromWire('${j['channel'] ?? ''}')?.wire ?? channel;
+          final rawCommit = '${j['commit'] ?? ''}'.trim();
+          if (_commitPat.hasMatch(rawCommit)) commit = rawCommit;
         } else {
           await mr.stream.drain<void>();
         }
@@ -375,6 +479,9 @@ class RepoFwService {
       releaseUrl: releaseUrl,
       appApkUrl: apkAsset == null ? null : assetUriOf(apkAsset),
       appApkName: apkAsset == null ? null : '${apkAsset['name']}',
+      channel: channel,
+      commit: commit,
+      isPrerelease: isPrerelease,
     );
   }
 
@@ -440,6 +547,8 @@ class RepoFwService {
         'sha256': img.sha256,
         'build': img.build,
         'elf': img.elf,
+        'channel': rel.channel,
+        if (rel.commit.isNotEmpty) 'commit': rel.commit,
         'fetchedAt': DateTime.now().toUtc().toIso8601String(),
       };
       await writeWhole(metaFile, '${jsonEncode(meta)}\n');

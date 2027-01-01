@@ -20,7 +20,7 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />
     <!-- backups leave out encrypted storage (flutter_secure_storage): res/xml/backup_rules.xml -->
     <application
-        android:label="OUI-SPY Lite"
+        android:label="${appLabel}"
         android:usesCleartextTraffic="false"
         android:name=".OuiSpyApp"
         android:icon="@mipmap/ic_launcher"

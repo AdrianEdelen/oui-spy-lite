@@ -18,4 +18,5 @@ Cross-project behavior rules live in `~/src/agents/rules/global.md` (single sour
 ## 3. SemVer & Release Gates
 - Follow strict SemVer (`PATCH` for fixes, `MINOR` for UI/feature changes, `MAJOR` for breaking changes).
 - Before tagging a release: run `flutter analyze --no-pub` (0 errors, 0 warnings), `flutter test --no-pub` (covering real views across offline, pre-TLM, stock FW, Lite FW, timeout/`ERR`/`OK`, and link drop), `python3 tools/test_ouispy_doctor.py`, C++ host test (`firmware/test/host/rb_buzz_lite_test.cpp`), and `aapt2` APK + manifest verification.
+- Channel workflow: `main` is stable (`v*` tags, `com.ouispy.lite`); `nightly` is branched off `main` for exploratory features (push-driven rolling prerelease, `com.ouispy.lite.nightly`). Keep channel/CI config shared across both branches, keep `nightly` synced with `main`, and graduate proven features from `nightly` into `main` via PRs.
 - Keep `AdrianEdelen/oui-spy-lite` private until explicitly approved to make public.
