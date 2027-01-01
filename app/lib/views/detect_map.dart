@@ -1,4 +1,3 @@
-import 'air_map.dart';
 // The Detect tab's map: the detections and nothing else, every one kept (the Detections list's
 // Live / History toggle is the list's; the map has its own window, All by default). A hit is
 // drawn where it is known to be: at its triangulated fix when the nodes have one (with its
@@ -256,7 +255,7 @@ class _DetectMapState extends State<DetectMap> {
             backgroundColor: const Color(0xFF0A0D12),
           ),
           children: [
-            dashTiles(), const AircraftLayer(),
+            dashTiles(),
             CircleLayer(circles: errs),
             const NodePings(),
             // the nodes, their names clear of the hits' names

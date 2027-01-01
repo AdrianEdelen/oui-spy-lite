@@ -1,6 +1,3 @@
-import '../data/car_screen.dart';
-import 'adsb_module.dart';
-import 'air_map.dart';
 // WARDRIVE: what a wardriver node heard, WiGLE style. The current wardrive (its counts and
 // live map, how it starts and ends, the always-on / sessions mode), the past wardrives saved
 // on the phone (each with its own page: KPIs, map, networks, WiGLE export and upload,
@@ -23,26 +20,18 @@ import '../data/filter_undo.dart';
 import '../data/model.dart' show FleetNode;
 import '../data/lookup.dart';
 import '../data/macdb.dart' show DbWatch;
-import '../data/net_finder.dart' show NetFinder;
-import '../data/probes.dart' show Probes;
 import '../data/steady.dart';
 import '../data/wardrive.dart';
 import '../data/watch.dart' show Watch;
 import '../main.dart';
-import '../icons.dart' show artFor;
 import '../theme.dart';
 import 'car_lines.dart' show lineLayer;
 import 'search_view.dart';
 import 'common.dart';
 import 'export_sheet.dart';
-import 'fox_map.dart' show foxCaretSize;
-import 'foxhunt_view.dart';
-import 'hunt_stop.dart' show huntArt;
 import 'drive_cam.dart';
 import 'held_layer.dart';
 import 'map_glide.dart';
-import 'freedriver_view.dart' show FreedriverCar, freedriverText, netMapText, netPin, netRing, openFreedriver, showOpenNet;
-import 'probes_live_view.dart' show openProbesLive, probesLiveText;
 import 'you_feed.dart';
 import 'map_layers.dart' show LabelLayer, MapKeep, MapLabel, MeDot, lockedFlags, meSheet, perFrame, pickMeIcon, worldOnly;
 import 'map_view.dart';
@@ -1183,46 +1172,6 @@ class _MapState extends State<_Map> with TickerProviderStateMixin {
     _dots = d.dots;
   }
 
-  // FREEDRIVER's networks, on the live map while its check is on (the car at the top left): a pin to
-  // each where it was checked, in the marks of its list; the ones whose internet works in lime green, each
-  // in a ring of its own with its name and signal beside it, as a detection has (freedriver_view.dart netPin),
-  // the MAP tab's way too. SESSION: those checked since the wardrive shown began; ALL: every one. Worked out
-  // again only as one of them comes or changes, or what is shown does.
-  Object? _netsFor;
-  List<Marker> _netPins = const [];
-  List<CircleMarker> _netRings = const [];
-  List<RedLabel> _netNames = const [];
-
-  void _deriveNets() {
-    final f = NetFinder.I, on = widget.me && f.wasOn;
-    final since = pr.allWd ? 0.0 : (w.sessions[_setRun]?.start ?? 0);
-    final key = on ? (f.found.value, since, C.accent, C.title) : null;
-    if (key == _netsFor) return;
-    _netsFor = key;
-    final pins = <Marker>[], rings = <CircleMarker>[], names = <RedLabel>[];
-    if (on) {
-      for (final g in f.onMap) {
-        final n = g.by, at = g.placed!, p = LatLng(at.lat!, at.lon!);
-        if (n.checked < since) continue;
-        pins.add(netPin(context, n, p));
-        if (n.group != 0) continue;
-        rings.add(netRing(p));
-        names.add((point: p, text: netMapText(n), onTap: () => showOpenNet(context, n), color: C.lime));
-      }
-    }
-    _netPins = pins;
-    _netRings = rings;
-    _netNames = names;
-  }
-
-  /// One of FREEDRIVER's came or changed, or its check went on or off.
-  void _onNets() {
-    if (!mounted || !_onView) return;
-    final was = _netsFor;
-    _deriveNets();
-    if (_netsFor != was) _drawn.value++;
-  }
-
   /// Each kind on or off on its own: Wi-Fi with security, open Wi-Fi, Bluetooth, the rest.
   bool _keep(WdDevice d) => switch (d.kind) {
     'wifi' => d.open ? open : wifi,
@@ -1249,7 +1198,6 @@ class _MapState extends State<_Map> with TickerProviderStateMixin {
     App.I.m.addListener(_onModel);
     _sync();
     if (widget.me) {
-      NetFinder.I.addListener(_onNets);
       w.addListener(_onWd);
       _you.start();
       _onWd();
@@ -1259,7 +1207,6 @@ class _MapState extends State<_Map> with TickerProviderStateMixin {
   @override
   void dispose() {
     if (widget.me) {
-      NetFinder.I.removeListener(_onNets);
       w.removeListener(_onWd);
       _you.stop();
     }
@@ -1341,7 +1288,7 @@ class _MapState extends State<_Map> with TickerProviderStateMixin {
       }
       final room = hand.room ?? ctl.camera.nonRotatedSize;
       final half = math.max(40.0, room.shortestSide / 2 - 44);
-      final most = _about.hunt == null ? hand.at : 18.5;
+      final most = hand.at;
       if (d > 0) z = math.min(most, math.log(half / d / 256) / math.ln2);
     }
     z = z.clamp(3.0, 21.0);
@@ -1397,7 +1344,7 @@ class _MapState extends State<_Map> with TickerProviderStateMixin {
   }
 
   (String, String)? _under(Offset at) {
-    if (!ready || !mounted || _about.hunt != null) return null;
+    if (!ready || !mounted) return null;
     final cam = ctl.camera, m = App.I.m, t = m.now;
     // a drone or a network first: their marks are over the dots, and few
     var near = 40.0;
@@ -1411,11 +1358,6 @@ class _MapState extends State<_Map> with TickerProviderStateMixin {
 
     for (final d in m.drones.values) {
       if (t - d.last < droneShownS && d.hasPos) look(d.lat!, d.lon!, 'drone', d.mac);
-    }
-    if (NetFinder.I.wasOn) {
-      for (final g in NetFinder.I.onMap) {
-        look(g.placed!.lat!, g.placed!.lon!, 'net', g.by.mac);
-      }
     }
     if (hit != null) return hit;
     final flag = wdDeviceAt(cam, at, [for (final f in _flagOn) f.$1]), d = flag ?? wdDeviceAt(cam, at, _shown);
@@ -1450,10 +1392,9 @@ class _MapState extends State<_Map> with TickerProviderStateMixin {
     _keepKey = (_drawn.value, _mver, true, _about);
     _flagsAtNow = null;
     _boxesAtNow = null;
-    _namesAtNow = null;
     return _keepWas = MapKeep(
-      marks: [if (fs.isNotEmpty) ...wdFlagPins(fs), if (fs.isNotEmpty) ...wdHeardEnds(fs, drawn), ..._netPins],
-      rings: [if (fs.isNotEmpty) ...wdFlagRings(fs), ..._netRings],
+      marks: [if (fs.isNotEmpty) ...wdFlagPins(fs), if (fs.isNotEmpty) ...wdHeardEnds(fs, drawn)],
+      rings: [if (fs.isNotEmpty) ...wdFlagRings(fs)],
       lines: [if (fs.isNotEmpty) ...wdHeardLines(fs, drawn, live: drawn)],
       more: [
         liveDronesKeep(m.drones.values, marked: wdDroneSpots(m, fs)),
@@ -1496,17 +1437,9 @@ class _MapState extends State<_Map> with TickerProviderStateMixin {
     }))(cam, ts);
   }
 
-  /// Those, and the names of FREEDRIVER's networks: what the devices' names and the live drones' keep off.
-  List<Rect> _namesAt(MapCamera cam, TextScaler ts) {
-    if (_netNames.isEmpty || !pr.labels) return _boxesAt(cam, ts);
-    final keep = _keepOut;
-    return (_namesAtNow ??= perFrame((cam, ts) {
-      final b = _boxesAt(cam, ts);
-      return [...b, ...redLabelAvoid(cam, ts, _netNames, avoid: b, keep: keep)];
-    }))(cam, ts);
-  }
+  List<Rect> _namesAt(MapCamera cam, TextScaler ts) => _boxesAt(cam, ts);
 
-  List<Rect> Function(MapCamera cam, TextScaler ts)? _flagsAtNow, _boxesAtNow, _namesAtNow;
+  List<Rect> Function(MapCamera cam, TextScaler ts)? _flagsAtNow, _boxesAtNow;
 
   // a car's map says what a detection is and no more, to be read at a glance
   String Function(WdDevice d, String why) get _flagWords => widget.bare ? wdFlagWhat : wdFlagText;
@@ -1698,17 +1631,13 @@ class _MapState extends State<_Map> with TickerProviderStateMixin {
       color: C.bg.withValues(alpha: 0.94),
       border: const Border(bottom: BorderSide(color: C.silkLine)),
     ),
-    child: ListenableBuilder(listenable: TrafficAccess.controls, builder: (_, _) => Row(
+    child: Row(
       children: [
         if (widget.me) ...[_onDrawn((_) => _modeBtn()), const SizedBox(width: 6)],
         _tog('Wi-Fi', Ph.wifiHigh, wifi, () => wifi = !wifi, C.sky),
         _tog('Open Wi-Fi', Ph.lockOpen, open, () => open = !open, C.green),
         _tog('BLE', Ph.bluetooth, ble, () => ble = !ble, C.hot),
         _tog('Other', Ph.hexagon, other, () => other = !other, C.lime),
-        if (CarScreen.I.on) ...[
-          if (TrafficAccess.air) _tog('ADS-B', Ph.airplaneTilt, AirFeed.I.show, toggleAircraft, C.amber),
-          if (TrafficAccess.sea) _tog('AIS', Ph.boat, AirFeed.sea.show, () => toggleTraffic(TrafficSource.sea), C.cyan),
-        ],
         Container(width: 1, height: _barH - 18, color: C.silkLine, margin: const EdgeInsets.symmetric(horizontal: 3)),
         if (widget.me) _tog('Wardrive settings', Ph.gearSix, false, () => wdRecordingSettings(context), C.text, plain: true),
         _tog(
@@ -1720,7 +1649,7 @@ class _MapState extends State<_Map> with TickerProviderStateMixin {
           plain: true,
         ),
       ],
-    )),
+    ),
   );
 
   /// Labels, in the bottom row: every name on the map shown or hidden, the devices' beside
@@ -1898,7 +1827,6 @@ class _MapState extends State<_Map> with TickerProviderStateMixin {
     _onView = pageShown(context);
     _sync();
     _derive();
-    _deriveNets();
     _fitWhenRead();
     final fix = widget.me ? w.fix : null;
     final latest = _shown.isNotEmpty ? _shown.last : (_flagOn.isNotEmpty ? _flagOn.last.$1 : null);
@@ -1952,10 +1880,8 @@ class _MapState extends State<_Map> with TickerProviderStateMixin {
         },
       ),
       children: [
-        dashTiles(), const AircraftLayer(mapButton: false),
+        dashTiles(),
         if (widget.dim > 0) Positioned.fill(child: IgnorePointer(child: ColoredBox(color: Color.fromRGBO(0, 0, 0, widget.dim)))),
-        // (a hunt's own map: nothing of the drive's)
-        if (_about.hunt == null) ...[
         // what it draws, each layer built again on its own when that changes ([_drawn])
         _onDrawn((c) {
           final ts = _tracks;
@@ -1963,11 +1889,6 @@ class _MapState extends State<_Map> with TickerProviderStateMixin {
         }),
         // zoomed in close: each one's name beside its dot (the ones in view)
         _onDrones((c) => WdNames(_shown, flagged: _flagOn, keep: _keepOut, avoidOf: _namesAt)),
-        // FREEDRIVER's networks while its check is on, under the detections; their names gone with Labels
-        // off, as the detections' are
-        _onDrawn((c) => _netRings.isEmpty ? const SizedBox.shrink() : CircleLayer(circles: _netRings)),
-        _onDrawn((c) => _netPins.isEmpty ? const SizedBox.shrink() : MarkerLayer(rotate: true, markers: _netPins)),
-        _onDrones((c) => _netNames.isEmpty || !pr.labels ? const SizedBox.shrink() : RedLabels(_netNames, avoid: _boxesAt, keep: _keepOut)),
         // a flagged drone the live drones no longer draw: the line from its detection location to
         // its last-seen spot, and that spot's end mark (a live one's line is the live layer's, to
         // its marker as it glides); drawn again as the drones change too, not only the wardrive
@@ -1990,11 +1911,9 @@ class _MapState extends State<_Map> with TickerProviderStateMixin {
         // live drones with their tracks and rings, until they stale out; a drone the flags mark
         // has its detection location there, once
         _onDrones((c) => LiveDroneOverlay(marked: wdDroneSpots(App.I.m, _flagOn), avoid: _namesAt, keep: _keepOut)),
-        ],
         // a car's, with a page about one thing open beside it
         if (_about.at != null) _wayThere(),
         ..._about.layers(names: pr.labels),
-        if (_about.hunt != null) _wayThere(),
         // you, gliding between fixes (its own layer: only it redraws each frame)
         if (_me != null || fix != null)
           AnimatedBuilder(
@@ -2010,9 +1929,7 @@ class _MapState extends State<_Map> with TickerProviderStateMixin {
                     onTap: _meSheet,
                     // the cone: the Recon's heading, else the GPS's course while you move (the MAP
                     // tab's rule)
-                    child: _about.hunt != null
-                        ? MeDot(course: (_you.fix?.mps ?? 0) > 0.8 ? _you.fix!.crs : null, locked: follow && widget.me, caret: true, size: foxCaretSize)
-                        : MeDot(course: (_you.fix?.mps ?? 0) > 0.8 ? _you.fix!.crs : null, locked: follow && widget.me),
+                    child: MeDot(course: (_you.fix?.mps ?? 0) > 0.8 ? _you.fix!.crs : null, locked: follow && widget.me),
                   ),
                 ),
               ],
@@ -2054,9 +1971,6 @@ class _MapState extends State<_Map> with TickerProviderStateMixin {
                 ),
               ),
             ),
-          // FREEDRIVER's check, top left under the bar: the car, lit while it is on, here or on the Recon
-          if (widget.me) Positioned(top: topPad + _barH + 6, left: 8, child: const FreedriverCar(key: ValueKey('wd-car'), size: 48)), // (a finger's size: the user wanted it bigger, from 36)
-          if (!CarScreen.I.on) Positioned(top: topPad + _barH + 6, left: widget.me ? 62 : 8, child: const TrafficKeys(prefix:'wd')),
           // the wardrivers, opened from their pill: the pill's box grows straight up from it, one
           // box (the recording's clock and Pause / Stop are at the right), compact, with Hide on
           // its top edge. The user: "the wardriver thing just should expand upward and have a
@@ -2195,13 +2109,13 @@ class _WdNamesState extends State<WdNames> {
 /// nearby, watched live on a page of their own as they come in (probes_live_view.dart). It
 /// scrolls when the screen is too short for it all.
 void wdRecordingSettings(BuildContext context) {
-  final w = Wardrive.I, live = Probes.I.live;
+  final w = Wardrive.I;
   showSheet<void>(
     context: context,
     backgroundColor: C.panel,
     isScrollControlled: true,
     builder: (sheet) => ListenableBuilder(
-      listenable: Listenable.merge([w, live, C5Gate.I]),
+      listenable: w,
       builder: (sheet, _) => SafeArea(
         child: SingleChildScrollView(
           padding: const EdgeInsets.fromLTRB(20, 16, 20, 20),
@@ -2224,43 +2138,6 @@ void wdRecordingSettings(BuildContext context) {
                 'A wardrive is saved by itself, named by the date and time it began. Name it after the drive: Stop offers it, and so does its page under Past wardrives.',
                 style: T.meta.copyWith(fontSize: 13, height: 1.4),
               ),
-              const SizedBox(height: 20),
-              Text('PROBE REQUESTS', style: T.label),
-              const SizedBox(height: 10),
-              Btn(
-                'Watch probe requests live',
-                key: const ValueKey('wd-probes-live'),
-                icon: Ph.broadcast,
-                color: C.amber,
-                expand: true,
-                onTap: () {
-                  Navigator.of(sheet).pop();
-                  openProbesLive(context);
-                },
-              ),
-              const SizedBox(height: 10),
-              Text(
-                '${live.all.length} heard since the app opened, from ${live.devices} device${live.devices == 1 ? '' : 's'}. ${probesLiveText()}',
-                style: T.meta.copyWith(fontSize: 13, height: 1.4),
-              ),
-              const SizedBox(height: 20),
-              Text('FREEDRIVER', style: T.label),
-              const SizedBox(height: 10),
-              Btn(
-                'Open networks with internet',
-                key: const ValueKey('wd-freedriver'),
-                art: artFor('freedriver'), // the car
-                expand: true,
-                // (an OUI SPY has no C5 to check them with: greyed)
-                onTap: C5Gate.I.value
-                    ? () {
-                        Navigator.of(sheet).pop();
-                        openFreedriver(context);
-                      }
-                    : null,
-              ),
-              const SizedBox(height: 10),
-              Text(C5Gate.I.value ? freedriverText : 'Needs a Recon: an OUI SPY has no C5 to check networks with.', style: T.meta.copyWith(fontSize: 13, height: 1.4)),
             ],
           ),
         ),
@@ -2967,24 +2844,7 @@ class _DeviceSheet extends StatelessWidget {
         ),
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
-          child: Row(
-            children: [
-              Expanded(
-                child: Btn(
-                  'Foxhunt',
-                  art: huntArt,
-                  expand: true,
-                  // the hunt, at once, on its foxhunt map (the user: "Why does this open to this
-                  // mode and not the map hybrid")
-                  onTap: () => startDeviceHunt(context, d.mac, title: d.label),
-                ),
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Btn('Device page', icon: Ph.arrowSquareOut, kind: BtnKind.ghost, expand: true, onTap: () => openDevice(context, d.mac)),
-              ),
-            ],
-          ),
+          child: Btn('Device page', icon: Ph.arrowSquareOut, kind: BtnKind.ghost, expand: true, onTap: () => openDevice(context, d.mac)),
         ),
       ],
     );

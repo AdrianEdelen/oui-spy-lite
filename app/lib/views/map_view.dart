@@ -1,4 +1,3 @@
-import 'car_view.dart' show CarAlert;
 // MAP: nodes, mesh links, triangulated targets, drones with their tracks and pilots, and
 // the dashboard's marks, over the dashboard's tiles (cached on the phone for offline use).
 import 'dart:async';
@@ -17,7 +16,6 @@ import '../data/desk.dart' show deskBuild, machineName, theMachine, thisMachine;
 import '../data/det_kinds.dart' show isSensed;
 import '../data/follow.dart' show FollowLog;
 import '../data/fpv.dart';
-import '../data/net_finder.dart';
 import '../data/mesh_sensors.dart' show senseNodeOf, senseSpot;
 import '../data/saved_maps.dart';
 import '../data/geofence.dart';
@@ -40,9 +38,7 @@ import 'drive_cam.dart';
 import 'map_glide.dart';
 import 'you_feed.dart';
 import 'map_layers.dart';
-import 'freedriver_view.dart' show netMapText, netPin, netRing, showOpenNet;
 import '../data/radar_array.dart';
-import 'place_node_page.dart';
 import 'ruler.dart';
 import 'sense_cone.dart';
 import '../data/share_out.dart' show shareFile;
@@ -517,7 +513,7 @@ class _MapViewState extends State<MapView> with TickerProviderStateMixin {
   // a second on a busy mesh) build again only the layers they draw and the toggles over the map,
   // never the map itself with its tiles (the wardrive map's way: the camera's glide never waits
   // on a map built again), and each is worked out once for all of them ([_drawnNow]).
-  late final Listenable _mesh = Listenable.merge([App.I.m, Wardrive.I, WdMapPrefs.I, _wdTick, FollowLog.I, NetFinder.I.found]);
+  late final Listenable _mesh = Listenable.merge([App.I.m, Wardrive.I, WdMapPrefs.I, _wdTick, FollowLog.I]);
   late final Listenable _meshOrYou = Listenable.merge([_mesh, meGlide]);
   late final Listenable _overListens = Listenable.merge([_mesh, _youFound, _drive]);
   int _gen = 0; // bumped by every change of the mesh or of this map: what is drawn is worked out again
@@ -531,7 +527,6 @@ class _MapViewState extends State<MapView> with TickerProviderStateMixin {
     WdMapPrefs.I.addListener(_bump);
     WdMapPrefs.I.addListener(_onWdPrefs);
     FollowLog.I.addListener(_bump);
-    NetFinder.I.found.addListener(_bump);
     _onModel();
     showDrone.addListener(_show);
     followDrone.addListener(_onFollow);
@@ -612,7 +607,6 @@ class _MapViewState extends State<MapView> with TickerProviderStateMixin {
     WdMapPrefs.I.removeListener(_bump);
     WdMapPrefs.I.removeListener(_onWdPrefs);
     FollowLog.I.removeListener(_bump);
-    NetFinder.I.found.removeListener(_bump);
     showDrone.removeListener(_show);
     followDrone.removeListener(_onFollow);
     showArea.removeListener(_showArea);
@@ -937,10 +931,7 @@ class _MapViewState extends State<MapView> with TickerProviderStateMixin {
   EdgeInsets get _fitPad {
     final top = prefs.more ? 130.0 : 84.0;
     final bottom = _rowAt(MediaQuery.paddingOf(context)) + _fabSize + 20;
-    // Leave room for the alert strip and a node label above the traffic keys.
-    final spare = MediaQuery.sizeOf(context).height - top - bottom - 90;
-    final extra = CarScreen.I.on && CarAlert.visible ? spare.clamp(0.0, 104.0) : 0.0;
-    return EdgeInsets.fromLTRB(40, top, 40, bottom + extra);
+    return EdgeInsets.fromLTRB(40, top, 40, bottom);
   }
 
   /// The map's buttons: squares this big, in one row along the bottom of the map.
@@ -1061,16 +1052,6 @@ class _MapViewState extends State<MapView> with TickerProviderStateMixin {
     final a = await nodeCard(context, n, locked: lockNode == n.id);
     if (!mounted) return;
     switch (a) {
-      // placing and aiming on a page of their own (place_node_page.dart): the map slides under a
-      // cross, a radar's cone swings to a finger
-      case 'move':
-        await placeNode(context, n.id);
-        if (mounted) setState(() {});
-        return;
-      case 'aim':
-        await placeNode(context, n.id, aim: true);
-        if (mounted) setState(() {});
-        return;
       case 'lock':
         final on = lockNode != n.id;
         setState(() {
@@ -1600,8 +1581,6 @@ class _MapViewState extends State<MapView> with TickerProviderStateMixin {
     final circles = <CircleMarker>[];
     final markers = <Marker>[];
     final targetPins = <Marker>[]; // under the rest of the markers, as they came first among them
-    final openPins = <Marker>[]; // FREEDRIVER's, under them too
-    final openRings = <CircleMarker>[]; // ... and the rings of those whose internet works
     final heardPins = <Marker>[]; // a drone heard with no fix yet: over the nodes that hear it
     final detLabels = <RedLabel>[]; // each drone detection location's one box (heard_here.dart)
 
@@ -1768,7 +1747,10 @@ class _MapViewState extends State<MapView> with TickerProviderStateMixin {
     // radar's own dot as well)
     final inArray = <String>{};
     for (final a in RadarArrays.I.all) {
-      final p = arrayPlace(a, nodeAt);
+      final p = arrayPlace(a, (id) {
+        final n = App.I.m.nodes[id];
+        return n != null && n.hasPos ? (n.lat!, n.lon!, n.aim) : null;
+      });
       if (p == null) continue;
       inArray.addAll(a.radars.map((r) => r.node));
       for (final d in arrayNow(a, m.sensors, now).dots) {
@@ -2101,24 +2083,7 @@ class _MapViewState extends State<MapView> with TickerProviderStateMixin {
       }
     }
 
-    // ---- FREEDRIVER: the open networks checked, one pin to a network, where it was checked, in the marks
-    // of its list (freedriver_view.dart netPin): a tick, its internet works, lime green in a ring of its own
-    // with its name and signal beside it, as a detection has; a !, a sign-in page first; a cross, no internet.
-    // A tap says all that is known of it. The ones that gave no address or did not connect are in the list
-    // alone. They go by MORE's filter too: INTERNET, the ticks alone; Bluetooth or Zigbee, none.
-    var nOpen = 0;
-    if (prefs.kind != MapKind.ble && prefs.kind != MapKind.zigbee) {
-      for (final w in NetFinder.I.onMap) {
-        if (prefs.kind == MapKind.internet && w.by.group != 0) continue;
-        final n = w.by, at = w.placed!;
-        nOpen++;
-        final p = LatLng(at.lat!, at.lon!);
-        openPins.add(_openPins.get(n.mac, (p, C.accent, C.title, n.group), () => netPin(context, n, p)));
-        if (n.group != 0) continue;
-        openRings.add(netRing(p));
-        labels.add(MapLabel(point: p, text: netMapText(n), color: C.text, edge: C.lime, dot: const Rect.fromLTRB(-18, -18, 18, 18), onTap: () => showOpenNet(context, n)));
-      }
-    }
+    const nOpen = 0;
 
     // ---- target labels (after nodes, drones: those win a crowded spot)
     labels.addAll(droneLabels);
@@ -2271,14 +2236,13 @@ class _MapViewState extends State<MapView> with TickerProviderStateMixin {
         for (final (i, k) in nodeMk.indexed)
           if (i != youMk) k,
         ...targetPins,
-        ...openPins,
         ...heardPins,
         ...markers,
         ...pins,
         if (wdFlagged.isNotEmpty) ...wdFlagPins(wdFlagged),
         ...flagEnds,
       ],
-      rings: [...circles, ...openRings, if (wdFlagged.isNotEmpty) ...wdFlagRings(wdFlagged)],
+      rings: [...circles, if (wdFlagged.isNotEmpty) ...wdFlagRings(wdFlagged)],
       lines: [...lines, ...flagLines],
       more: [
         if (liveDrones.isNotEmpty) liveDronesKeep(liveDrones, marked: flaggedSpots, hidden: hiddenTracks),
@@ -2381,8 +2345,6 @@ class _MapViewState extends State<MapView> with TickerProviderStateMixin {
         ),
       ],
       _targetPins.layer(targetPins),
-      if (openRings.isNotEmpty) CircleLayer(circles: openRings),
-      _openPins.layer(openPins),
       MarkerLayer(rotate: true, markers: markers),
       if (liveDrones.isNotEmpty)
         LiveDrones(
@@ -2690,7 +2652,6 @@ class _MapViewState extends State<MapView> with TickerProviderStateMixin {
 
   // the detections' pins as the map last drew them (see _map), and FREEDRIVER's
   final _targetPins = KeptMarkers();
-  final _openPins = KeptMarkers();
 
   // what was built last for each of the map's toggles and buttons, with what it showed
   final _kept = <String, (Object, Widget)>{};

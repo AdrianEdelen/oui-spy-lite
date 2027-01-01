@@ -1,8 +1,28 @@
 import 'package:flutter/foundation.dart';
 
 import '../main.dart';
-import '../views/node_filters_view.dart';
+import 'local_mesh.dart';
 import 'steady.dart';
+
+/// A list as RFL or the dashboard give it, as rows: {t, id, d}.
+List<Map<String, dynamic>> _sigRows(Object? o) => [
+  for (final f in (o is List ? o : const []))
+    if (f is Map) {'t': '${f['t'] ?? ''}'.toUpperCase(), 'id': '${f['id'] ?? ''}', 'd': '${f['d'] ?? ''}'},
+];
+
+/// A node's signature list as this phone last read it (null: never read).
+Future<(List<Map<String, dynamic>>?, double?)> _nodeFilterList(String id) async {
+  final link = App.I.link;
+  if (link is LocalMesh) {
+    final fs = link.store.filters;
+    final l = fs[id] ?? fs[id.toUpperCase()];
+    return (l == null ? null : _sigRows(l), null);
+  }
+  final j = await App.I.dash.getJson('/api/nodes/$id');
+  final n = j is Map ? j['node'] : null;
+  if (n is! Map || n['filters'] is! List) return (null, null);
+  return (_sigRows(n['filters']), (n['filters_ts'] as num?)?.toDouble());
+}
 
 /// The last filter add this phone made (wardrive "add", Detect install, a node's own
 /// filter screen), so one tap takes it back off the same nodes.
@@ -28,7 +48,7 @@ class FilterUndo extends ChangeNotifier {
   Future<Map<String, List<Map<String, dynamic>>>> newOn(List<String> nodes, List<Map<String, dynamic>> fs) async {
     final out = <String, List<Map<String, dynamic>>>{};
     for (final id in nodes) {
-      final (have, _) = await nodeFilterList(id);
+      final (have, _) = await _nodeFilterList(id);
       final had = {for (final f in have ?? const <Map<String, dynamic>>[]) _key(f)};
       final add = [for (final f in fs) if (!had.contains(_key(f))) f];
       if (add.isNotEmpty) out[id] = add;

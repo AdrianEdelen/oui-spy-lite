@@ -21,7 +21,6 @@ import 'near_you.dart';
 import 'one_question.dart';
 import 'settings.dart';
 import 'sounds.dart';
-import 'talk_chat.dart';
 
 const detectGapS = 2.0; // the dashboard's ALERT_GAP_MS: a burst of alerts is one sound
 const droneGapS = 2.0;
@@ -316,7 +315,6 @@ class AlertOut {
     Sounds.I.bind(_n, _ready, s, m);
     m.alertStream.listen(_fire);
     m.meshEvents.listen(_event);
-    TalkChat.I.onNew = _chat;
     // cleared in the app: off the phone too
     m.acked.listen((_) => unawaited(shade.acked()));
     // back in front: what was cleared from the shade meanwhile comes off the count at once
@@ -401,19 +399,6 @@ class AlertOut {
     if (m.alertsUnacked == _onIcon) return;
     _onIcon = m.alertsUnacked;
     unawaited(AppBadge.set(_onIcon));
-  }
-
-  /// A chat message heard while the app is not in front (a phone in a pocket, the Mac behind other
-  /// windows): a notification, without a sound of its own (the board chirps), buzzing as Settings
-  /// says. In front, the Talk tab's badge says it.
-  Future<void> _chat(ChatMsg c) async {
-    if (m.muteAll || !s.notify) return;
-    if (WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed) return;
-    final who = m.nodeName(c.from);
-    final body = c.voice > 0 ? voiceText(c) : (c.pic != null ? 'A picture' : (c.lost ? 'A picture that did not come through' : c.text));
-    final conv = TalkChat.I.convs[c.conv];
-    final title = conv != null && conv.group ? 'CHAT  $who in ${conv.name.isEmpty ? 'a group' : conv.name}' : (c.dm ? 'CHAT  $who to you' : 'CHAT  $who');
-    await Sounds.I.out(title: title, body: body, notify: true);
   }
 
   static double get _wall => clockNow();

@@ -9,7 +9,6 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 
 import '../data/car_screen.dart' show CarScreen;
-import '../data/fpv.dart';
 import '../data/macdb.dart';
 import '../data/steady.dart';
 import '../data/wardrive.dart';
@@ -17,8 +16,6 @@ import '../main.dart';
 import '../theme.dart';
 import 'common.dart';
 import 'drones_view.dart';
-import 'fleet_view.dart';
-import 'fpv_view.dart';
 import 'wardrive_view.dart';
 
 /// The one query, shared by every tab.
@@ -187,24 +184,10 @@ List<(String, List<SearchHit>)> searchAll(String q, {int per = 30}) {
             (c) => Navigator.of(c).push(MaterialPageRoute(builder: (_) => DroneDetail(mac: d.mac))), mac: d.mac),
   ]);
 
-  area('Nodes', [
-    for (final n in m.nodes.values)
-      if (hits(haystack([n.raw, n.label, n.kind]), q))
-        SearchHit(n.label, [n.id, n.kind, n.role].where((s) => s.isNotEmpty).join('  ·  '), Ph.graph, C.hue(n.hue),
-            (c) => Navigator.of(c).push(MaterialPageRoute(builder: (_) => NodeDetail(id: n.id)))),
-  ]);
-
   area('Wardrive', [
     for (final d in WdSearch.I.of(q, max: per))
       SearchHit(d.label, [d.mac, d.kind.toUpperCase(), if (d.ch != null) 'ch ${d.ch}'].join('  ·  '), d.isWifi ? Ph.wifiHigh : Ph.bluetooth, d.isWifi ? C.sky : C.violet,
           (c) => wardriveDeviceSheet(c, d), mac: d.mac),
-  ]);
-
-  area('FPV', [
-    for (final f in Fpv.I.contacts)
-      if (hits(haystack('${f.name} ${f.mhz} mhz ${f.node} ${m.nodeName(f.node)} fpv video'), q))
-        SearchHit('${f.name}  ${f.mhz} MHz', ['peak ${(f.peak * 100).round()}%', if (f.node.isNotEmpty) m.nodeName(f.node)].join('  ·  '), Ph.videoCamera, C.pink,
-            (c) => Navigator.of(c).push(MaterialPageRoute(builder: (_) => const FpvView()))),
   ]);
   return out;
 }
@@ -283,7 +266,7 @@ class SearchElsewhere extends StatelessWidget {
     builder: (context, q, _) {
       if (q.isEmpty) return const SizedBox.shrink();
       return ListenableBuilder(
-        listenable: Listenable.merge([App.I.m, Wardrive.I, Fpv.I, WdSearch.I]),
+        listenable: Listenable.merge([App.I.m, Wardrive.I, WdSearch.I]),
         builder: (context, _) {
           final res = searchAll(q, per: 999);
           final total = res.fold<int>(0, (n, r) => n + r.$2.length);
@@ -340,13 +323,13 @@ class SearchResults extends StatelessWidget {
   final String? area;
   @override
   Widget build(BuildContext context) => ListenableBuilder(
-    listenable: Listenable.merge([App.I.m, Wardrive.I, Fpv.I, WdSearch.I]),
+    listenable: Listenable.merge([App.I.m, Wardrive.I, WdSearch.I]),
     builder: (context, _) {
       final res = [for (final r in searchAll(q, per: 200)) if (area == null || r.$1 == area) r];
       if (res.isEmpty) {
         return Padding(
           padding: const EdgeInsets.all(28),
-          child: Text('Nothing matches "$q" in devices, alerts, drones, nodes, wardrive or FPV.', textAlign: TextAlign.center, style: T.meta),
+          child: Text('Nothing matches "$q" in devices, alerts, drones or wardrive.', textAlign: TextAlign.center, style: T.meta),
         );
       }
       return ListView(

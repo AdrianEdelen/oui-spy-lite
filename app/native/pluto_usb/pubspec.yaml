@@ -1,7 +1,0 @@
-name: pluto_usb
-description: Stubbed pure-Dart Pluto USB transport (stripped in OUI-SPY Lite).
-version: 1.0.0
-publish_to: none
-
-environment:
-  sdk: ^3.11.5

@@ -1,5 +1,3 @@
-import 'adsb_module.dart';
-import 'air_map.dart';
 // Saves a map (Settings > Map, and the MAP tab's save button): for the app's own map with no internet, for
 // the Recon's SD card, or for both. A frame on the map, over the very pictures that will be saved, names
 // over them to find the place by; the map slides and zooms under the frame, and its corners drag. Beside
@@ -511,7 +509,6 @@ class _MapMakerViewState extends State<MapMakerView> with WidgetsBindingObserver
             ),
             children: [
               _pictures,
-              const AircraftLayer(mapButton: false),
               nodeMarkers(),
               if (j != null)
                 PolygonLayer(
@@ -551,7 +548,6 @@ class _MapMakerViewState extends State<MapMakerView> with WidgetsBindingObserver
             ),
             for (final c in const [Alignment.topLeft, Alignment.topRight, Alignment.bottomLeft, Alignment.bottomRight]) _corner(c),
           ],
-          const Align(alignment: Alignment.centerLeft, child: Padding(padding: EdgeInsets.only(left: 6), child: TrafficKeys(vertical:true,size:40))),
           MapCredit(layer: _layer), // (over the shade: it is there to be read)
           Positioned(
             right: 8,

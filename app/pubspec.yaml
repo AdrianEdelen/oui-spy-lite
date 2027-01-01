@@ -31,9 +31,6 @@ dependencies:
   flutter:
     sdk: flutter
 
-  # The following adds the Cupertino Icons font to your application.
-  # Use with the CupertinoIcons class for iOS style icons.
-  cupertino_icons: ^1.0.8
   socket_io_client: ^3.1.6
   http: ^1.6.0
   shared_preferences: ^2.5.6
@@ -51,15 +48,9 @@ dependencies:
   flutter_secure_storage: ^11.2.0
   url_launcher: ^6.3.3
   sqflite: ^2.4.2+1
-  ffi: ^2.1.4 # the Mac's and Linux's USB serial port (lib/data/mac_serial_port.dart)
-  pluto_usb:
-    path: native/pluto_usb
-  opus_codec: # TALK's voice: Xiph's Opus, built from its source (native/opus_codec)
-    path: native/opus_codec
-  # Linux: the app's database through package:sqlite3 (sqflite has no Linux plugin), and its
-  # location through GeoClue2 (geolocator has no Linux implementation of its own)
+  ffi: ^2.1.4 # native FFI utilities
+  # Tests run the database on sqflite_common_ffi (package:sqlite3).
   sqflite_common_ffi: ^2.4.0+3
-  geolocator_linux: ^0.2.6
   # Linux: GeoClue spoken to with the app's own id (lib/data/linux_location.dart), the rest as
   # geolocator_linux has it
   geoclue: ^0.1.1
@@ -164,7 +155,6 @@ flutter:
     - assets/apex-LICENSE.txt
     - assets/mnc-LICENSE.txt
     - assets/firmware/
-    - assets/sound/
 
   fonts:
     - family: OuiIcons
