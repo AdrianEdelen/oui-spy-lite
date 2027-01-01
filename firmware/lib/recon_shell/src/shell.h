@@ -298,7 +298,13 @@ bool shell_sounding(void);
 void shell_sound_arrive(bool threat);
 void shell_sound_beat(void);
 void shell_sound_lost(void);
+#include "ouispy_exp.h"
 void shell_sound_cat(uint8_t cat);
+#if OUISPY_EXP_CUSTOM_ALERT_TONES
+struct RbNote;
+void shell_sound_tone(uint8_t toneIdx);
+bool shell_sound_seq(const RbNote *notes, uint8_t count);
+#endif
 /* A run of n tones (n <= 96) of step_ms each, at full volume (the sound key's frames, skey_link.cpp):
  * each step starts at its own time from the run's start, so the last ends within the timer's latency
  * of n x step_ms, where notes timed one from the other drift by that latency each. The buzzer is the

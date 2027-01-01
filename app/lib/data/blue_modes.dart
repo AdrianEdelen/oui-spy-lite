@@ -15,7 +15,9 @@ import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 
+import 'alert_catalog_gen.dart';
 import 'backend.dart';
+import 'exp_flags.dart';
 import 'fox_probe.dart';
 import 'local_mesh.dart';
 import 'model.dart' show deviceOfKind;
@@ -514,9 +516,36 @@ final _okBlue = RegExp(r'^OK blue ([\w-]+|-)');
 final _okMesh = RegExp(r'^OK mesh (on|off|\d) (\w+) ch(\d+)');
 final _okBuzzVol = RegExp(r'^OK buzzvol (\d+)');
 final _okBuzzCat = RegExp(r'^OK buzzcat mask=(0x[0-9a-fA-F]+)');
+final _okBuzzTone = RegExp(r'^OK buzztone\s+(\S+)\s+(\S+)');
 final _okAudio = RegExp(r'^OK audio (?:buzzer=)?(\d) (?:led=)?(\d)');
 final _okBleScan = RegExp(r'^OK blescan (\d+)\s*%');
 const _axeTypes = {'BLE_CID', 'BLE_SVC', 'BLE_MAC', 'WIFI_PROBE', 'WIFI_BEACON'};
+
+/// A piezo tone entry reported by `BUZZCFG` or generated from shared/alert_catalog.json.
+class BoardBuzzTone {
+  const BoardBuzzTone({required this.id, required this.label});
+  final String id;
+  final String label;
+}
+
+/// An alert category entry reported by `BUZZCFG` or generated from shared/alert_catalog.json.
+class BoardBuzzCat {
+  BoardBuzzCat({
+    required this.id,
+    required this.label,
+    required this.bit,
+    required this.on,
+    required this.tone,
+    required this.defaultTone,
+  });
+
+  final String id;
+  final String label;
+  final int bit;
+  bool on;
+  String tone;
+  final String defaultTone;
+}
 
 /// Outcome of a board command that waits for an explicit `OK` or `ERR` reply.
 class BoardCmdResult {
@@ -607,9 +636,66 @@ class Board extends ChangeNotifier {
   bool _liteSynced = false;
   int? buzzVol;
   int? buzzCatMask;
+  List<BoardBuzzTone>? buzzTones;
+  List<BoardBuzzCat>? buzzCats;
+  int? buzzCatCount;
   bool? buzzerOn;
   bool? ledOn;
   int? bleScanPct;
+
+  List<BoardBuzzTone> get effectiveBuzzTones =>
+      buzzTones ?? [for (final t in alertTones) BoardBuzzTone(id: t.id, label: t.label)];
+
+  List<BoardBuzzCat> get effectiveBuzzCats {
+    if (buzzCats != null && buzzCats!.isNotEmpty) return buzzCats!;
+    return [
+      for (final c in alertCategoriesByUiOrder)
+        BoardBuzzCat(
+          id: c.id,
+          label: c.label,
+          bit: c.bit,
+          on: buzzCatState(c.bit) == true,
+          tone: c.defaultTone,
+          defaultTone: c.defaultTone,
+        ),
+    ];
+  }
+
+  int get _allCatMask {
+    if (buzzCats != null && buzzCats!.isNotEmpty) {
+      var m = 0;
+      for (final c in buzzCats!) {
+        if (c.bit >= 0 && c.bit < 32) m |= 1 << c.bit;
+      }
+      return m;
+    }
+    return alertAllMask;
+  }
+
+  String buzzCatTone(String id) {
+    final cats = buzzCats;
+    if (cats != null) {
+      for (final c in cats) {
+        if (c.id == id) return c.tone;
+      }
+    }
+    return alertCategoryById(id)?.defaultTone ?? 'pip';
+  }
+
+  bool _knownBuzzCat(String cat) {
+    if (catBits.containsKey(cat)) return true;
+    if (!ExpFlags.customAlertTones) return false;
+    if (alertCategoryById(cat) != null) return true;
+    final cats = buzzCats;
+    if (cats != null) return cats.any((c) => c.id == cat);
+    return false;
+  }
+
+  bool _knownBuzzTone(String tone) {
+    if (tone == 'default') return true;
+    return effectiveBuzzTones.any((t) => t.id == tone);
+  }
+
   bool? buzzCatState(int bit) => buzzCatMask == null ? null : ((buzzCatMask! >> bit) & 1) != 0;
   bool buzzCatOn(int bit) => buzzCatState(bit) ?? true;
   bool buzzCatNameOn(String cat) => buzzCatOn(catBits[cat] ?? 0);
@@ -763,6 +849,9 @@ class Board extends ChangeNotifier {
     _liteSynced = false;
     buzzVol = null;
     buzzCatMask = null;
+    buzzTones = null;
+    buzzCats = null;
+    buzzCatCount = null;
     buzzerOn = null;
     ledOn = null;
     bleScanPct = null;
@@ -785,6 +874,9 @@ class Board extends ChangeNotifier {
     hasLiteFw = true;
     if (!_liteSynced) {
       _liteSynced = true;
+      if (ExpFlags.customAlertTones && buzzCats == null && attached) {
+        unawaited(send('buzzcfg'));
+      }
       onLiteFwReady?.call();
     }
   }
@@ -922,14 +1014,14 @@ class Board extends ChangeNotifier {
     return res;
   }
 
-  /// Push a 7-bit category mute mask to OUI-SPY Lite firmware (confirmed by `OK buzzcat mask=`).
+  /// Push a category mute mask to OUI-SPY Lite firmware (confirmed by `OK buzzcat mask=`).
   Future<BoardCmdResult> syncBuzzCatsMask(
     int mask, {
     Duration timeout = const Duration(milliseconds: 2500),
   }) async {
     if (!attached) return const BoardCmdResult.fail('Board is offline');
     if (!hasLiteFw) return const BoardCmdResult.fail('Requires OUI-SPY Lite firmware');
-    final clean = mask & 0x7f;
+    final clean = ExpFlags.customAlertTones ? (mask & _allCatMask) : (mask & 0x7f);
     final res = await sendAndConfirm(
       'buzzcat mask 0x${clean.toRadixString(16).padLeft(2, '0')}',
       matchOk: _okBuzzCat.hasMatch,
@@ -938,7 +1030,13 @@ class Board extends ChangeNotifier {
     if (res.ok) {
       final m = _okBuzzCat.firstMatch(res.reply ?? '');
       if (m != null) {
-        buzzCatMask = int.tryParse(m[1]!.substring(2), radix: 16);
+        final parsed = int.tryParse(m[1]!.substring(2), radix: 16);
+        buzzCatMask = parsed;
+        if (ExpFlags.customAlertTones && parsed != null && buzzCats != null) {
+          for (final c in buzzCats!) {
+            if (c.bit >= 0 && c.bit < 32) c.on = ((parsed >> c.bit) & 1) != 0;
+          }
+        }
         _markLiteFw();
         _changed(now: true);
       }
@@ -979,7 +1077,7 @@ class Board extends ChangeNotifier {
   }) async {
     if (!attached) return const BoardCmdResult.fail('Board is offline');
     if (!hasLiteFw) return const BoardCmdResult.fail('Requires OUI-SPY Lite firmware');
-    if (!catBits.containsKey(cat)) return BoardCmdResult.fail('Unknown category: $cat');
+    if (!_knownBuzzCat(cat)) return BoardCmdResult.fail('Unknown category: $cat');
     final res = await sendAndConfirm(
       'buzzcat $cat ${on ? 1 : 0}',
       matchOk: _okBuzzCat.hasMatch,
@@ -988,7 +1086,13 @@ class Board extends ChangeNotifier {
     if (res.ok) {
       final m = _okBuzzCat.firstMatch(res.reply ?? '');
       if (m != null) {
-        buzzCatMask = int.tryParse(m[1]!.substring(2), radix: 16);
+        final parsed = int.tryParse(m[1]!.substring(2), radix: 16);
+        buzzCatMask = parsed;
+        if (ExpFlags.customAlertTones && parsed != null && buzzCats != null) {
+          for (final c in buzzCats!) {
+            if (c.bit >= 0 && c.bit < 32) c.on = ((parsed >> c.bit) & 1) != 0;
+          }
+        }
         _markLiteFw();
         _changed(now: true);
       }
@@ -996,19 +1100,72 @@ class Board extends ChangeNotifier {
     return res;
   }
 
-  /// Play a category's piezo alert melody immediately on the board.
+  /// Play a category's piezo alert melody (or tone id in Experimental mode) immediately on the board.
   Future<BoardCmdResult> testBoardBeep(
-    String cat, {
+    String catOrTone, {
     Duration timeout = const Duration(milliseconds: 2500),
   }) async {
     if (!attached) return const BoardCmdResult.fail('Board is offline');
     if (!hasLiteFw) return const BoardCmdResult.fail('Requires OUI-SPY Lite firmware');
-    if (!catBits.containsKey(cat)) return BoardCmdResult.fail('Unknown category: $cat');
+    final validCat = _knownBuzzCat(catOrTone);
+    final validTone = ExpFlags.customAlertTones && effectiveBuzzTones.any((t) => t.id == catOrTone);
+    if (!validCat && !validTone) return BoardCmdResult.fail('Unknown category: $catOrTone');
     return sendAndConfirm(
-      'buzztest $cat',
+      'buzztest $catOrTone',
       matchOk: (l) => l.startsWith('OK buzztest'),
       timeout: timeout,
     );
+  }
+
+  /// Assign a piezo melody tone to a hardware alert category (confirmed by `OK buzztone`).
+  Future<BoardCmdResult> setBuzzTone(
+    String cat,
+    String tone, {
+    Duration timeout = const Duration(milliseconds: 2500),
+  }) async {
+    if (!ExpFlags.customAlertTones) return const BoardCmdResult.fail('Requires Experimental build');
+    if (!attached) return const BoardCmdResult.fail('Board is offline');
+    if (!hasLiteFw) return const BoardCmdResult.fail('Requires OUI-SPY Lite firmware');
+    if (!_knownBuzzCat(cat)) return BoardCmdResult.fail('Unknown category: $cat');
+    if (!_knownBuzzTone(tone)) return BoardCmdResult.fail('Unknown tone: $tone');
+    final res = await sendAndConfirm(
+      'buzztone $cat $tone',
+      matchOk: _okBuzzTone.hasMatch,
+      timeout: timeout,
+    );
+    if (res.ok) {
+      final m = _okBuzzTone.firstMatch(res.reply ?? '');
+      if (m != null && buzzCats != null) {
+        final rCat = m[1]!;
+        final rTone = m[2]!;
+        for (final c in buzzCats!) {
+          if (c.id == rCat) c.tone = rTone;
+        }
+        _changed(now: true);
+      }
+    }
+    return res;
+  }
+
+  /// Reset all board alert category tones back to catalog defaults (confirmed by `OK buzztone`).
+  Future<BoardCmdResult> resetBuzzTones({
+    Duration timeout = const Duration(milliseconds: 2500),
+  }) async {
+    if (!ExpFlags.customAlertTones) return const BoardCmdResult.fail('Requires Experimental build');
+    if (!attached) return const BoardCmdResult.fail('Board is offline');
+    if (!hasLiteFw) return const BoardCmdResult.fail('Requires OUI-SPY Lite firmware');
+    final res = await sendAndConfirm(
+      'buzztone reset',
+      matchOk: (l) => l.startsWith('OK buzztone'),
+      timeout: timeout,
+    );
+    if (res.ok && buzzCats != null) {
+      for (final c in buzzCats!) {
+        c.tone = c.defaultTone;
+      }
+      _changed(now: true);
+    }
+    return res;
   }
 
   /// Set BLE scan duty cycle percentage (10..100) with confirmation.
@@ -1197,7 +1354,10 @@ class Board extends ChangeNotifier {
     probedAt = _clock();
     _changed(now: true);
     try {
-      for (final (i, l) in [BlueCmd.status, 'tlm', 'det', 'blescan', 'buzzvol'].indexed) {
+      final cmds = ExpFlags.customAlertTones
+          ? [BlueCmd.status, 'tlm', 'buzzcfg', 'det', 'blescan', 'buzzvol']
+          : [BlueCmd.status, 'tlm', 'det', 'blescan', 'buzzvol'];
+      for (final (i, l) in cmds.indexed) {
         if (i > 0) await Future<void>.delayed(const Duration(milliseconds: 120));
         await send(l);
       }
@@ -1729,6 +1889,7 @@ class Board extends ChangeNotifier {
       if (!l.startsWith('OK ') && !l.startsWith('ERR ')) return;
       _probeRefusalSeen();
     }
+    if (ExpFlags.customAlertTones && l.startsWith('BUZZCFG ')) return _buzzCfg(_json(l.substring(8)));
     if (l.startsWith('TLM ')) return _tlm(_json(l.substring(4)), t);
     if (l.startsWith('RST ')) return _rst(_json(l.substring(4)));
     if (l.startsWith('RID ')) return _drone(_json(l.substring(4)), t, rid: true);
@@ -1913,6 +2074,55 @@ class Board extends ChangeNotifier {
     _family(BoardFamily.recon);
   }
 
+  void _buzzCfg(Map<String, dynamic> j) {
+    if (j.isEmpty) return;
+    if (j.containsKey('vol')) buzzVol = _i(j['vol']) ?? buzzVol;
+    if (j.containsKey('mask')) buzzCatMask = _i(j['mask']) ?? buzzCatMask;
+    if (j.containsKey('on')) buzzerOn = j['on'] == true || j['on'] == 1 || j['on'] == '1';
+    final rawTones = j['tones'];
+    if (rawTones is List) {
+      final parsed = <BoardBuzzTone>[];
+      for (final item in rawTones) {
+        if (item is Map) {
+          final id = _s(item['id']);
+          if (id.isEmpty) continue;
+          final label = _s(item['label']);
+          parsed.add(BoardBuzzTone(id: id, label: label.isEmpty ? id : label));
+        }
+      }
+      if (parsed.isNotEmpty) buzzTones = parsed;
+    }
+    final rawCats = j['cats'];
+    if (rawCats is List) {
+      final parsed = <BoardBuzzCat>[];
+      for (final item in rawCats) {
+        if (item is Map) {
+          final id = _s(item['id']);
+          final bit = _i(item['bit']);
+          if (id.isEmpty || bit == null || bit < 0 || bit >= 32) continue;
+          final label = _s(item['label']);
+          final onRaw = item['on'];
+          final defTone = _s(item['default_tone']);
+          final tone = _s(item['tone']);
+          parsed.add(BoardBuzzCat(
+            id: id,
+            label: label.isEmpty ? id : label,
+            bit: bit,
+            on: onRaw == true || onRaw == 1 || onRaw == '1',
+            tone: tone.isEmpty ? (defTone.isEmpty ? 'pip' : defTone) : tone,
+            defaultTone: defTone.isEmpty ? 'pip' : defTone,
+          ));
+        }
+      }
+      if (parsed.isNotEmpty) {
+        buzzCats = parsed;
+        buzzCatCount = parsed.length;
+      }
+    }
+    _markLiteFw();
+    _changed(now: true);
+  }
+
   void _tlm(Map<String, dynamic> j, double t) {
     lastTlm = t;
     final kind = _s(j['kind']);
@@ -1948,6 +2158,7 @@ class Board extends ChangeNotifier {
         _markLiteFw();
       }
       if (j.containsKey('bmask')) buzzCatMask = _i(j['bmask']);
+      if (ExpFlags.customAlertTones && j.containsKey('bcats')) buzzCatCount = _i(j['bcats']) ?? buzzCatCount;
       if (j.containsKey('bon')) buzzerOn = j['bon'] == true || j['bon'] == 1 || j['bon'] == '1';
       if (j.containsKey('lon')) ledOn = j['lon'] == true || j['lon'] == 1 || j['lon'] == '1';
     } else {

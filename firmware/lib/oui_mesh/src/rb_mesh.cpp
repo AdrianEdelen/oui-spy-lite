@@ -1489,6 +1489,154 @@ static bool consoleCommand(const String &line)
         Serial.printf("OK buzzvol %u\n", (unsigned)rb_buzz_vol());
         return true;
     }
+#if OUISPY_EXP_CUSTOM_ALERT_TONES
+    if (verb == "buzzcfg") {
+        String out = "BUZZCFG {\"v\":1,\"vol\":";
+        out += (unsigned)rb_buzz_vol();
+        out += ",\"on\":";
+        out += rb_buzz_on() ? 1 : 0;
+        out += ",\"mask\":";
+        out += (unsigned long)rb_buzz_cat_mask();
+        out += ",\"tones\":[";
+        for (uint8_t i = 0; i < rb_buzz_tone_count(); ++i) {
+            const RbToneDef *t = rb_buzz_tone_def(i);
+            if (!t) continue;
+            if (i > 0) out += ',';
+            out += "{\"id\":\"";
+            out += jsonEsc(String(t->id));
+            out += "\",\"label\":\"";
+            out += jsonEsc(String(t->label));
+            out += "\"}";
+        }
+        out += "],\"cats\":[";
+        for (uint8_t i = 0; i < rb_buzz_cat_count(); ++i) {
+            const RbAlertCatDef *c = rb_buzz_cat_def(i);
+            if (!c) continue;
+            if (i > 0) out += ',';
+            const RbToneDef *dt = rb_buzz_tone_def(c->default_tone);
+            out += "{\"id\":\"";
+            out += jsonEsc(String(c->key));
+            out += "\",\"label\":\"";
+            out += jsonEsc(String(c->label));
+            out += "\",\"bit\":";
+            out += (unsigned)c->id;
+            out += ",\"on\":";
+            out += ((rb_buzz_cat_mask() >> c->id) & 1u) ? 1 : 0;
+            out += ",\"tone\":\"";
+            out += jsonEsc(String(rb_buzz_cat_tone_name(c->id)));
+            out += "\",\"default_tone\":\"";
+            out += jsonEsc(String(dt ? dt->id : "off"));
+            out += "\"}";
+        }
+        out += "]}";
+        Serial.println(out);
+        return true;
+    }
+    if (verb == "buzzcat") {
+        if (arg[0] == "mask" && arg[1].length()) {
+            unsigned long m = strtoul(arg[1].c_str(), nullptr, 0);
+            if (!rb_buzz_set_cat_mask((uint32_t)m)) Serial.println("[MESH] WARNING: buzzer mask could not be saved (NVS full?)");
+            if (!rb_out_capturing()) emitTelemetry();
+        } else if (arg[0].length() && arg[1].length()) {
+            int cat = rb_buzz_cat_from_name(arg[0].c_str());
+            if (cat < 0) { Serial.println("ERR usage: buzzcat [<name> <0|1> | mask <hex>]"); return true; }
+            if (!rb_buzz_set_cat((uint8_t)cat, arg[1].toInt() != 0)) Serial.println("[MESH] WARNING: buzzer category could not be saved");
+            if (!rb_out_capturing()) emitTelemetry();
+        } else if (arg[0].length()) {
+            Serial.println("ERR usage: buzzcat [<name> <0|1> | mask <hex>]");
+            return true;
+        }
+        String out;
+        char hdr[32];
+        snprintf(hdr, sizeof(hdr), "OK buzzcat mask=0x%02lX", (unsigned long)rb_buzz_cat_mask());
+        out = hdr;
+        for (uint8_t i = 0; i < rb_buzz_cat_count(); ++i) {
+            const RbAlertCatDef *c = rb_buzz_cat_def(i);
+            if (!c) continue;
+            out += ' ';
+            out += c->key;
+            out += '=';
+            out += ((rb_buzz_cat_mask() >> c->id) & 1u) ? '1' : '0';
+        }
+        Serial.println(out);
+        return true;
+    }
+    if (verb == "buzztone") {
+        if (arg[0] == "reset") {
+            if (!rb_buzz_reset_cat_tones()) Serial.println("[MESH] WARNING: buzzer tones could not be reset");
+            Serial.println("OK buzztone reset");
+            return true;
+        }
+        if (arg[0].length() && arg[1].length()) {
+            int cat = rb_buzz_cat_from_name(arg[0].c_str());
+            if (cat < 0) { Serial.println("ERR usage: buzztone [<cat> <tone|default> | reset]"); return true; }
+            int toneIdx = -1;
+            if (arg[1] == "default") {
+                const RbAlertCatDef *c = rb_buzz_cat_def((uint8_t)cat);
+                toneIdx = c ? (int)c->default_tone : -1;
+            } else {
+                toneIdx = rb_buzz_tone_from_name(arg[1].c_str());
+            }
+            if (toneIdx < 0) { Serial.println("ERR usage: buzztone [<cat> <tone|default> | reset]"); return true; }
+            if (!rb_buzz_set_cat_tone((uint8_t)cat, (uint8_t)toneIdx)) Serial.println("[MESH] WARNING: buzzer tone could not be saved");
+            Serial.printf("OK buzztone %s %s\n", rb_buzz_cat_name((uint8_t)cat), rb_buzz_cat_tone_name((uint8_t)cat));
+            return true;
+        }
+        if (arg[0].length()) {
+            Serial.println("ERR usage: buzztone [<cat> <tone|default> | reset]");
+            return true;
+        }
+        String out = "OK buzztone";
+        for (uint8_t i = 0; i < rb_buzz_cat_count(); ++i) {
+            const RbAlertCatDef *c = rb_buzz_cat_def(i);
+            if (!c) continue;
+            out += ' ';
+            out += c->key;
+            out += '=';
+            out += rb_buzz_cat_tone_name(c->id);
+        }
+        Serial.println(out);
+        return true;
+    }
+    if (verb == "buzztest") {
+        if (!arg[0].length()) { Serial.println("ERR usage: buzztest <category|tone>"); return true; }
+        int cat = rb_buzz_cat_from_name(arg[0].c_str());
+        if (cat >= 0) {
+            if (rb_buzz_on() && rb_buzz_vol() > 0) shell_sound_cat((uint8_t)cat);
+            Serial.printf("OK buzztest %s\n", rb_buzz_cat_name((uint8_t)cat));
+            return true;
+        }
+        int toneIdx = rb_buzz_tone_from_name(arg[0].c_str());
+        if (toneIdx >= 0) {
+            const RbToneDef *t = rb_buzz_tone_def((uint8_t)toneIdx);
+            if (rb_buzz_on() && rb_buzz_vol() > 0) shell_sound_tone((uint8_t)toneIdx);
+            Serial.printf("OK buzztest tone:%s\n", t ? t->id : arg[0].c_str());
+            return true;
+        }
+        Serial.println("ERR usage: buzztest <category|tone>");
+        return true;
+    }
+    if (verb == "buzzalert") {
+        int cat = rb_buzz_cat_from_name(arg[0].c_str());
+        if (cat < 0) { Serial.println("ERR usage: buzzalert <category>"); return true; }
+        if (rb_buzz_cat_on((uint8_t)cat) && rb_buzz_vol() > 0) shell_sound_cat((uint8_t)cat);
+        Serial.printf("OK buzzalert %s\n", rb_buzz_cat_name((uint8_t)cat));
+        return true;
+    }
+    if (verb == "buzzplay") {
+        RbNote notes[RB_SEQ_MAX_NOTES];
+        int n = rb_buzz_parse_seq(rest.c_str(), notes, RB_SEQ_MAX_NOTES);
+        if (n <= 0) {
+            Serial.printf("ERR buzzplay invalid sequence (1-%u notes of hz:ms, hz 0 or %u-%u, ms %u-%u, total <=%lums)\n",
+                          (unsigned)RB_SEQ_MAX_NOTES, (unsigned)RB_SEQ_MIN_HZ, (unsigned)RB_SEQ_MAX_HZ,
+                          (unsigned)RB_SEQ_MIN_MS, (unsigned)RB_SEQ_MAX_MS, (unsigned long)RB_SEQ_MAX_TOTAL_MS);
+            return true;
+        }
+        if (rb_buzz_on() && rb_buzz_vol() > 0) shell_sound_seq(notes, (uint8_t)n);
+        Serial.printf("OK buzzplay %d\n", n);
+        return true;
+    }
+#else
     if (verb == "buzzcat") {
         if (arg[0] == "mask" && arg[1].length()) {
             unsigned long m = strtoul(arg[1].c_str(), nullptr, 0);
@@ -1528,6 +1676,7 @@ static bool consoleCommand(const String &line)
         Serial.printf("OK buzzalert %s\n", rb_buzz_cat_name((uint8_t)cat));
         return true;
     }
+#endif
     if (verb == "rid") { Serial.printf("OK rid %s (with the USB feed or the mesh on, in Sky Spy)\n", rbmesh_feed_on() ? "on" : "off"); return true; }
     if (verb == "nodealias") {
         String a = rest == "-" ? String("") : rest;
@@ -2037,6 +2186,27 @@ static void emitDiag(void)
     char id[7];
     meshSelfIdHex(id);
     const char *kind = FW_KIND + 12;
+#if OUISPY_EXP_CUSTOM_ALERT_TONES
+    Serial.printf("DIAG {\"v\":1,\"id\":\"%s\",\"kind\":\"%s\",\"fw\":\"%s\",\"chip_rev\":%u,\"cores\":%u,"
+                  "\"mhz\":%lu,\"flash_mb\":%lu,\"part\":\"%s\",\"ota_pending\":%d,\"reset\":%d,\"crash\":\"%s\","
+                  "\"up_s\":%lu,\"heap\":%lu,\"heap_min\":%lu,\"heap_big\":%lu,\"psram\":%lu,\"psram_big\":%lu,"
+                  "\"nvs_free\":%u,\"nvs_used\":%u,\"nvs_tot\":%u,\"mode\":\"%s\",\"wd\":%d,\"filters\":%u,"
+                  "\"bvol\":%u,\"bmask\":%lu,\"bcats\":%u,\"bon\":%d,\"lon\":%d,\"ble_pct\":%u,\"ble_passive\":%d}\n",
+                  id, kind, FW_BUILD, (unsigned)ci.revision, (unsigned)ci.cores,
+                  (unsigned long)ESP.getCpuFreqMHz(), (unsigned long)(ESP.getFlashChipSize() / (1024UL * 1024UL)),
+                  run ? run->label : "", ost == ESP_OTA_IMG_PENDING_VERIFY ? 1 : 0, (int)esp_reset_reason(),
+                  jsonEsc(String(lastCrash ? lastCrash : "")).c_str(), (unsigned long)(millis() / 1000),
+                  (unsigned long)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
+                  (unsigned long)heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL),
+                  (unsigned long)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL),
+                  (unsigned long)heap_caps_get_free_size(MALLOC_CAP_SPIRAM),
+                  (unsigned long)heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM),
+                  (unsigned)ns.free_entries, (unsigned)ns.used_entries, (unsigned)ns.total_entries,
+                  s_mode.c_str(), wdOn() ? 1 : 0, (unsigned)activeFilterCount(),
+                  (unsigned)rb_buzz_vol(), (unsigned long)rb_buzz_cat_mask(), (unsigned)rb_buzz_cat_count(),
+                  rb_buzz_on() ? 1 : 0, rb_led_on() ? 1 : 0,
+                  (unsigned)scanPct, scanPassive ? 1 : 0);
+#else
     Serial.printf("DIAG {\"v\":1,\"id\":\"%s\",\"kind\":\"%s\",\"fw\":\"%s\",\"chip_rev\":%u,\"cores\":%u,"
                   "\"mhz\":%lu,\"flash_mb\":%lu,\"part\":\"%s\",\"ota_pending\":%d,\"reset\":%d,\"crash\":\"%s\","
                   "\"up_s\":%lu,\"heap\":%lu,\"heap_min\":%lu,\"heap_big\":%lu,\"psram\":%lu,\"psram_big\":%lu,"
@@ -2055,6 +2225,7 @@ static void emitDiag(void)
                   s_mode.c_str(), wdOn() ? 1 : 0, (unsigned)activeFilterCount(),
                   (unsigned)rb_buzz_vol(), (unsigned)rb_buzz_cat_mask(), rb_buzz_on() ? 1 : 0, rb_led_on() ? 1 : 0,
                   (unsigned)scanPct, scanPassive ? 1 : 0);
+#endif
 }
 
 /* ----------------------------------------------------------- radio share */

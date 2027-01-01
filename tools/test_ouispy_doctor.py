@@ -81,5 +81,37 @@ class DoctorTests(unittest.TestCase):
         self.assertIn("ap_pass=***", "\n".join(rep["raw"]))
 
 
+    def test_buzzcfg_dynamic_categories(self) -> None:
+        lines = [
+            'BUZZCFG {"v":1,"vol":60,"on":1,"mask":255,"tones":[{"id":"off","label":"Silent"},{"id":"pip","label":"Single pip"}],"cats":['
+            '{"id":"hit","label":"Other hits","bit":0,"on":1,"tone":"pip","default_tone":"pip"},'
+            '{"id":"flock","label":"Flock / ALPR camera","bit":1,"on":1,"tone":"pip","default_tone":"pip"},'
+            '{"id":"police","label":"Police / body cam","bit":2,"on":1,"tone":"pip","default_tone":"pip"},'
+            '{"id":"glasses","label":"Smart glasses","bit":3,"on":1,"tone":"pip","default_tone":"pip"},'
+            '{"id":"tracker","label":"Item tracker","bit":4,"on":1,"tone":"pip","default_tone":"pip"},'
+            '{"id":"drone","label":"Drone","bit":5,"on":1,"tone":"pip","default_tone":"pip"},'
+            '{"id":"follow","label":"Following you","bit":6,"on":1,"tone":"pip","default_tone":"pip"},'
+            '{"id":"custom8","label":"Custom category","bit":7,"on":1,"tone":"pip","default_tone":"pip"}'
+            ']}',
+        ]
+        snap = doc.Snapshot()
+        for line in lines:
+            snap.ingest_line(line)
+        self.assertTrue(snap.has_lite_fields)
+        self.assertEqual(snap.buzz_vol, 60)
+        self.assertEqual(snap.buzz_mask, 255)
+        self.assertEqual(snap.buzz_cat_count, 8)
+        self.assertEqual(len(snap.buzz_cat_ids), 8)
+        self.assertEqual(snap.buzz_cat_ids[-1], "custom8")
+
+    def test_alert_catalog_check(self) -> None:
+        import subprocess
+        import sys
+
+        script = Path(__file__).resolve().parent / "gen_alert_catalog.py"
+        res = subprocess.run([sys.executable, str(script), "--check"], capture_output=True, text=True)
+        self.assertEqual(res.returncode, 0, res.stderr + res.stdout)
+
+
 if __name__ == "__main__":
     unittest.main()
