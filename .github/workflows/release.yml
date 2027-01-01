@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Release tag to build/publish (e.g. v2027.1.0)'
+        description: 'Release tag to build/publish (e.g. v2027.1.0 or v2027.1.1-rc.1)'
         required: true
         type: string
       ref:
@@ -59,6 +59,9 @@ jobs:
 
       - name: Install PlatformIO
         run: pip install --upgrade platformio
+
+      - name: Check alert catalog consistency
+        run: python3 tools/gen_alert_catalog.py --check
 
       - name: Run firmware host unit tests
         working-directory: firmware
@@ -190,27 +193,60 @@ jobs:
         env:
           TAG: ${{ needs.firmware.outputs.tag }}
         run: |
-          if [[ "$TAG" =~ ^v([0-9]{4})\.([1-9]|1[0-2])\.([0-9]{1,2})$ ]]; then
+          if [[ "$TAG" =~ ^v([0-9]{4})\.([1-9]|1[0-2])\.([0-9]{1,2})-rc\.([1-9][0-9]*)$ ]]; then
             YYYY="${BASH_REMATCH[1]}"
             M="${BASH_REMATCH[2]}"
             MICRO="${BASH_REMATCH[3]}"
+            RC_NUM="${BASH_REMATCH[4]}"
+            IS_RC="true"
+            APP_CHANNEL="rc"
+            APP_RC="true"
+            APP_VERSION_NAME="${YYYY}.${M}.${MICRO}-rc.${RC_NUM}"
+            APP_VERSION_CODE="$(( $(date -u +%s) / 60 ))"
+            APK_PREFIX="OUI-SPY-Lite-RC"
+            EXPECTED_PKG="com.ouispy.lite.rc"
+            EXPECTED_LABEL="OUI-SPY Lite RC"
+          elif [[ "$TAG" =~ ^v([0-9]{4})\.([1-9]|1[0-2])\.([0-9]{1,2})$ ]]; then
+            YYYY="${BASH_REMATCH[1]}"
+            M="${BASH_REMATCH[2]}"
+            MICRO="${BASH_REMATCH[3]}"
+            IS_RC="false"
+            APP_CHANNEL="stable"
+            APP_RC="false"
             APP_VERSION_NAME="${YYYY}.${M}.${MICRO}"
             APP_VERSION_CODE="$(printf '%04d%02d%02d' "$YYYY" "$M" "$MICRO")"
+            APK_PREFIX="OUI-SPY-Lite"
+            EXPECTED_PKG="com.ouispy.lite"
+            EXPECTED_LABEL="OUI-SPY Lite"
           else
             PUB_VER="$(awk '/^version:/{print $2; exit}' app/pubspec.yaml)"
+            IS_RC="false"
+            APP_CHANNEL="stable"
+            APP_RC="false"
             APP_VERSION_NAME="${PUB_VER%%+*}"
             APP_VERSION_CODE="${PUB_VER##*+}"
+            APK_PREFIX="OUI-SPY-Lite"
+            EXPECTED_PKG="com.ouispy.lite"
+            EXPECTED_LABEL="OUI-SPY Lite"
           fi
           {
+            echo "IS_RC=$IS_RC"
+            echo "APP_CHANNEL=$APP_CHANNEL"
+            echo "APP_RC=$APP_RC"
             echo "APP_VERSION_NAME=$APP_VERSION_NAME"
             echo "APP_VERSION_CODE=$APP_VERSION_CODE"
+            echo "APK_PREFIX=$APK_PREFIX"
+            echo "EXPECTED_PKG=$EXPECTED_PKG"
+            echo "EXPECTED_LABEL=$EXPECTED_LABEL"
           } >> "$GITHUB_ENV"
-          echo "Stable release version: $APP_VERSION_NAME ($APP_VERSION_CODE)"
+          echo "Release metadata: channel=$APP_CHANNEL pkg=$EXPECTED_PKG version=$APP_VERSION_NAME ($APP_VERSION_CODE)"
 
       - name: Build split-per-ABI release APKs
         working-directory: app
         run: |
           flutter build apk --release --split-per-abi \
+            --dart-define=APP_CHANNEL=stable \
+            --dart-define=APP_RC="$APP_RC" \
             --dart-define=APP_VERSION="$APP_VERSION_NAME" \
             --dart-define=APP_BUILD="$APP_VERSION_CODE"
 
@@ -218,26 +254,44 @@ jobs:
         working-directory: app
         run: |
           flutter build apk --release \
+            --dart-define=APP_CHANNEL=stable \
+            --dart-define=APP_RC="$APP_RC" \
             --dart-define=APP_VERSION="$APP_VERSION_NAME" \
             --dart-define=APP_BUILD="$APP_VERSION_CODE"
 
-      - name: Collect release artifacts and SHA256SUMS.txt
+      - name: Collect release artifacts, generate app-manifest.json, and write SHA256SUMS.txt
+        env:
+          TAG: ${{ needs.firmware.outputs.tag }}
         run: |
-          cp app/build/app/outputs/flutter-apk/app-arm64-v8a-release.apk dist/OUI-SPY-Lite-arm64.apk
-          cp app/build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk dist/OUI-SPY-Lite-armv7.apk
-          cp app/build/app/outputs/flutter-apk/app-release.apk dist/OUI-SPY-Lite-universal.apk
+          cp app/build/app/outputs/flutter-apk/app-arm64-v8a-release.apk "dist/${APK_PREFIX}-arm64.apk"
+          cp app/build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk "dist/${APK_PREFIX}-armv7.apk"
+          cp app/build/app/outputs/flutter-apk/app-release.apk "dist/${APK_PREFIX}-universal.apk"
 
           AAPT2="$(find "$ANDROID_HOME/build-tools" -name aapt2 | sort -V | tail -n 1)"
           test -n "$AAPT2"
-          BADGING="$("$AAPT2" dump badging dist/OUI-SPY-Lite-arm64.apk)"
+          BADGING="$("$AAPT2" dump badging "dist/${APK_PREFIX}-arm64.apk")"
           echo "$BADGING" | head -n 5
-          echo "$BADGING" | grep -qF "package: name='com.ouispy.lite'"
-          echo "$BADGING" | grep -qF "application-label:'OUI-SPY Lite'"
+          echo "$BADGING" | grep -qF "package: name='${EXPECTED_PKG}'"
+          echo "$BADGING" | grep -qF "application-label:'${EXPECTED_LABEL}'"
           echo "$BADGING" | grep -qF "versionName='${APP_VERSION_NAME}'"
+
+          python3 tools/gen_app_manifest.py \
+            --channel "$APP_CHANNEL" \
+            --tag "$TAG" \
+            --version "$APP_VERSION_NAME" \
+            --build "$APP_VERSION_CODE" \
+            --commit "${GITHUB_SHA::7}" \
+            --expected-package "$EXPECTED_PKG" \
+            --expected-label "$EXPECTED_LABEL" \
+            --aapt2 "$AAPT2" \
+            --apk "arm64-v8a=dist/${APK_PREFIX}-arm64.apk" \
+            --apk "armeabi-v7a=dist/${APK_PREFIX}-armv7.apk" \
+            --apk "universal=dist/${APK_PREFIX}-universal.apk" \
+            --out dist/app-manifest.json
 
           (
             cd dist
-            sha256sum OUI-SPY-Lite-arm64.apk OUI-SPY-Lite-armv7.apk OUI-SPY-Lite-universal.apk ouispyblue-lite.bin firmware-manifest.json > SHA256SUMS.txt
+            sha256sum "${APK_PREFIX}-arm64.apk" "${APK_PREFIX}-armv7.apk" "${APK_PREFIX}-universal.apk" app-manifest.json ouispyblue-lite.bin firmware-manifest.json > SHA256SUMS.txt
             cat SHA256SUMS.txt
           )
 
@@ -246,22 +300,29 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ needs.firmware.outputs.tag }}
         run: |
+          ASSETS=(
+            "dist/${APK_PREFIX}-arm64.apk"
+            "dist/${APK_PREFIX}-armv7.apk"
+            "dist/${APK_PREFIX}-universal.apk"
+            "dist/app-manifest.json"
+            "dist/ouispyblue-lite.bin"
+            "dist/firmware-manifest.json"
+            "dist/SHA256SUMS.txt"
+          )
+          if [ "$IS_RC" = "true" ]; then
+            TITLE="OUI-SPY Lite $TAG (RC)"
+            REL_FLAGS=(--prerelease --latest=false)
+          else
+            TITLE="OUI-SPY Lite $TAG"
+            REL_FLAGS=(--latest)
+          fi
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" --clobber \
-              dist/OUI-SPY-Lite-arm64.apk \
-              dist/OUI-SPY-Lite-armv7.apk \
-              dist/OUI-SPY-Lite-universal.apk \
-              dist/ouispyblue-lite.bin \
-              dist/firmware-manifest.json \
-              dist/SHA256SUMS.txt
+            gh release edit "$TAG" --title "$TITLE" "${REL_FLAGS[@]}"
+            gh release upload "$TAG" --clobber "${ASSETS[@]}"
           else
             gh release create "$TAG" \
-              --title "OUI-SPY Lite $TAG" \
+              --title "$TITLE" \
+              "${REL_FLAGS[@]}" \
               --generate-notes \
-              dist/OUI-SPY-Lite-arm64.apk \
-              dist/OUI-SPY-Lite-armv7.apk \
-              dist/OUI-SPY-Lite-universal.apk \
-              dist/ouispyblue-lite.bin \
-              dist/firmware-manifest.json \
-              dist/SHA256SUMS.txt
+              "${ASSETS[@]}"
           fi

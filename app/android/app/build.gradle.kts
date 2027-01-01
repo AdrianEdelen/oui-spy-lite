@@ -27,13 +27,18 @@ android {
 
     val appChannel = (System.getenv("APP_CHANNEL") ?: (project.findProperty("appChannel") as String?) ?: "stable").trim().lowercase()
     val isExperimental = appChannel == "experimental"
+    val isRc = appChannel == "rc"
     val appVersionCode = System.getenv("APP_VERSION_CODE")?.toIntOrNull()
     val appVersionName = System.getenv("APP_VERSION_NAME")?.trim()?.takeIf { it.isNotEmpty() }
     val expVersionCode = System.getenv("EXPERIMENTAL_VERSION_CODE")?.toIntOrNull()
     val expVersionName = System.getenv("EXPERIMENTAL_VERSION_NAME")?.trim()?.takeIf { it.isNotEmpty() }
 
     defaultConfig {
-        applicationId = if (isExperimental) "com.ouispy.lite.experimental" else "com.ouispy.lite"
+        applicationId = when {
+            isExperimental -> "com.ouispy.lite.experimental"
+            isRc -> "com.ouispy.lite.rc"
+            else -> "com.ouispy.lite"
+        }
         // Android 9 and newer
         minSdk = 28
         targetSdk = 35
@@ -52,9 +57,18 @@ android {
     // Android Auto: the whole app on the car's own screen (AutoWhole.kt), or with OUISPY_CAR_LISTS=1 the map behind Google's
     // own lists, the form a store's review could let through
     val carLists = System.getenv("OUISPY_CAR_LISTS") == "1"
-    defaultConfig.manifestPlaceholders["appLabel"] = if (isExperimental) "OUI-SPY Lite Experimental" else "OUI-SPY Lite"
+    defaultConfig.manifestPlaceholders["appLabel"] = when {
+        isExperimental -> "OUI-SPY Lite Experimental"
+        isRc -> "OUI-SPY Lite RC"
+        else -> "OUI-SPY Lite"
+    }
     defaultConfig.manifestPlaceholders["carCategory"] = if (carLists) "POI" else "NAVIGATION"
     defaultConfig.manifestPlaceholders["carWhole"] = "${!carLists}"
+
+    if (isExperimental && file("src/experimental/AndroidManifest.xml").exists()) {
+        sourceSets.getByName("release").manifest.srcFile("src/experimental/AndroidManifest.xml")
+        sourceSets.getByName("debug").manifest.srcFile("src/experimental/AndroidManifest.xml")
+    }
 
     val ksPath = System.getenv("KEYSTORE_PATH")
     val ksPass = System.getenv("KEYSTORE_PASSWORD")

@@ -11,6 +11,7 @@ import '../data/firmware.dart';
 import '../data/repo_firmware.dart';
 import '../data/settings.dart';
 import '../data/signatures.dart' show litePresets;
+import '../data/updater.dart' show appVersion;
 import '../main.dart';
 import '../theme.dart';
 import 'common.dart';
@@ -1072,6 +1073,14 @@ class _LiteSettingsViewState extends State<LiteSettingsView> {
                 padding: const EdgeInsets.fromLTRB(20, 12, 20, 0),
                 child: Text(
                   'Channel: Experimental${appBuildSha.isNotEmpty ? ' · $appBuildSha' : ''}',
+                  style: T.meta,
+                ),
+              )
+            else if (isRcBuild)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(20, 12, 20, 0),
+                child: Text(
+                  'Channel: RC · $appVersion',
                   style: T.meta,
                 ),
               ),

@@ -238,7 +238,9 @@ jobs:
         run: |
           flutter build apk --release --split-per-abi \
             --dart-define=APP_CHANNEL=experimental \
-            --dart-define=APP_BUILD_SHA="$SHORT_SHA"
+            --dart-define=APP_BUILD_SHA="$SHORT_SHA" \
+            --dart-define=APP_VERSION="$EXPERIMENTAL_VERSION_NAME" \
+            --dart-define=APP_BUILD="$EXPERIMENTAL_VERSION_CODE"
 
       - name: Build universal experimental release APK
         working-directory: app
@@ -247,9 +249,13 @@ jobs:
         run: |
           flutter build apk --release \
             --dart-define=APP_CHANNEL=experimental \
-            --dart-define=APP_BUILD_SHA="$SHORT_SHA"
+            --dart-define=APP_BUILD_SHA="$SHORT_SHA" \
+            --dart-define=APP_VERSION="$EXPERIMENTAL_VERSION_NAME" \
+            --dart-define=APP_BUILD="$EXPERIMENTAL_VERSION_CODE"
 
-      - name: Collect experimental artifacts, verify APK, and write SHA256SUMS.txt
+      - name: Collect experimental artifacts, verify APK, generate app-manifest.json, and write SHA256SUMS.txt
+        env:
+          SHORT_SHA: ${{ needs.check.outputs.short_sha }}
         run: |
           cp app/build/app/outputs/flutter-apk/app-arm64-v8a-release.apk dist/OUI-SPY-Lite-Experimental-arm64.apk
           cp app/build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk dist/OUI-SPY-Lite-Experimental-armv7.apk
@@ -262,9 +268,23 @@ jobs:
           echo "$BADGING" | grep -qF "package: name='com.ouispy.lite.experimental'"
           echo "$BADGING" | grep -qF "application-label:'OUI-SPY Lite Experimental'"
 
+          python3 tools/gen_app_manifest.py \
+            --channel experimental \
+            --tag experimental \
+            --version "$EXPERIMENTAL_VERSION_NAME" \
+            --build "$EXPERIMENTAL_VERSION_CODE" \
+            --commit "$SHORT_SHA" \
+            --expected-package com.ouispy.lite.experimental \
+            --expected-label "OUI-SPY Lite Experimental" \
+            --aapt2 "$AAPT2" \
+            --apk "arm64-v8a=dist/OUI-SPY-Lite-Experimental-arm64.apk" \
+            --apk "armeabi-v7a=dist/OUI-SPY-Lite-Experimental-armv7.apk" \
+            --apk "universal=dist/OUI-SPY-Lite-Experimental-universal.apk" \
+            --out dist/app-manifest.json
+
           (
             cd dist
-            sha256sum OUI-SPY-Lite-Experimental-arm64.apk OUI-SPY-Lite-Experimental-armv7.apk OUI-SPY-Lite-Experimental-universal.apk ouispyblue-lite.bin firmware-manifest.json > SHA256SUMS.txt
+            sha256sum OUI-SPY-Lite-Experimental-arm64.apk OUI-SPY-Lite-Experimental-armv7.apk OUI-SPY-Lite-Experimental-universal.apk app-manifest.json ouispyblue-lite.bin firmware-manifest.json > SHA256SUMS.txt
             cat SHA256SUMS.txt
           )
 
@@ -314,6 +334,7 @@ jobs:
               dist/OUI-SPY-Lite-Experimental-arm64.apk \
               dist/OUI-SPY-Lite-Experimental-armv7.apk \
               dist/OUI-SPY-Lite-Experimental-universal.apk \
+              dist/app-manifest.json \
               dist/ouispyblue-lite.bin \
               dist/firmware-manifest.json \
               dist/SHA256SUMS.txt
@@ -327,6 +348,7 @@ jobs:
               dist/OUI-SPY-Lite-Experimental-arm64.apk \
               dist/OUI-SPY-Lite-Experimental-armv7.apk \
               dist/OUI-SPY-Lite-Experimental-universal.apk \
+              dist/app-manifest.json \
               dist/ouispyblue-lite.bin \
               dist/firmware-manifest.json \
               dist/SHA256SUMS.txt

@@ -10,6 +10,11 @@ const appBuildChannel = String.fromEnvironment('APP_CHANNEL', defaultValue: 'sta
 const appBuildSha = String.fromEnvironment('APP_BUILD_SHA', defaultValue: '');
 const bool isExperimentalBuild = appBuildChannel == 'experimental';
 
+/// Release-candidate packaging flag (`--dart-define=APP_RC=true`).
+/// RC builds always compile with `APP_CHANNEL=stable` so all [ExpFlags] stay false,
+/// while packaging side-by-side as `com.ouispy.lite.rc` (`OUI-SPY Lite RC`).
+const bool isRcBuild = bool.fromEnvironment('APP_RC', defaultValue: false);
+
 /// Registry of in-progress compile-time feature flags.
 ///
 /// - To add an experiment: define `static const bool myFeature = isExperimentalBuild;`
