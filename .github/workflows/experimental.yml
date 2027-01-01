@@ -265,8 +265,21 @@ jobs:
           test -n "$AAPT2"
           BADGING="$("$AAPT2" dump badging dist/OUI-SPY-Lite-Experimental-arm64.apk)"
           echo "$BADGING" | head -n 5
-          echo "$BADGING" | grep -qF "package: name='com.ouispy.lite.experimental'"
-          echo "$BADGING" | grep -qF "application-label:'OUI-SPY Lite Experimental'"
+          grep -qF "package: name='com.ouispy.lite.experimental'" <<< "$BADGING"
+          grep -qF "application-label:'OUI-SPY Lite Experimental'" <<< "$BADGING"
+
+          TREE="$("$AAPT2" dump xmltree --file AndroidManifest.xml dist/OUI-SPY-Lite-Experimental-arm64.apk)"
+          grep -qF "REQUEST_INSTALL_PACKAGES" <<< "$TREE"
+          grep -qF "ApkFileProvider" <<< "$TREE"
+          grep -qF "com.ouispy.lite.experimental.apk_files" <<< "$TREE"
+
+          RES="$("$AAPT2" dump resources dist/OUI-SPY-Lite-Experimental-arm64.apk)"
+          grep -qF "ic_launcher_badge_exp" <<< "$RES"
+          if grep -qF "ic_launcher_badge_rc" <<< "$RES"; then
+            echo "ERROR: unexpected ic_launcher_badge_rc in Experimental APK"
+            exit 1
+          fi
+          echo "aapt2 Experimental APK manifest and icon overlay checks passed."
 
           python3 tools/gen_app_manifest.py \
             --channel experimental \
@@ -300,6 +313,8 @@ jobs:
           git push -f origin refs/tags/experimental
 
           BUILT_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          BUILT_SHORT="$(date -u '+%Y-%m-%d %H:%M')"
+          TITLE="OUI-SPY Lite Experimental (${BUILT_SHORT} UTC · ${SHORT_SHA})"
           LATEST_TAG="$(git describe --tags --match 'v*' --abbrev=0 2>/dev/null || true)"
           {
             echo "Rolling **Experimental** pre-release built from \`main\` with compile-time experimental flags enabled (\`APP_CHANNEL=experimental\`, \`OUISPY_EXPERIMENTAL=1\`)."
@@ -324,32 +339,45 @@ jobs:
           } > dist/experimental-notes.md
           cat dist/experimental-notes.md
 
-          if gh release view experimental >/dev/null 2>&1; then
-            gh release edit experimental \
-              --prerelease \
-              --latest=false \
-              --title "OUI-SPY Lite Experimental ($SHORT_SHA)" \
-              --notes-file dist/experimental-notes.md
-            gh release upload experimental --clobber \
-              dist/OUI-SPY-Lite-Experimental-arm64.apk \
-              dist/OUI-SPY-Lite-Experimental-armv7.apk \
-              dist/OUI-SPY-Lite-Experimental-universal.apk \
-              dist/app-manifest.json \
-              dist/ouispyblue-lite.bin \
-              dist/firmware-manifest.json \
-              dist/SHA256SUMS.txt
-          else
-            gh release create experimental \
-              --target "$BUILD_SHA" \
-              --prerelease \
-              --latest=false \
-              --title "OUI-SPY Lite Experimental ($SHORT_SHA)" \
-              --notes-file dist/experimental-notes.md \
-              dist/OUI-SPY-Lite-Experimental-arm64.apk \
-              dist/OUI-SPY-Lite-Experimental-armv7.apk \
-              dist/OUI-SPY-Lite-Experimental-universal.apk \
-              dist/app-manifest.json \
-              dist/ouispyblue-lite.bin \
-              dist/firmware-manifest.json \
-              dist/SHA256SUMS.txt
+          DRAFT_TAG="draft-exp-${GITHUB_RUN_ID}-${SHORT_SHA}"
+          cleanup_draft() {
+            local did
+            did="$(gh api "repos/${GITHUB_REPOSITORY}/releases?per_page=20" \
+              --jq ".[] | select(.draft == true and .tag_name == \"${DRAFT_TAG}\") | .id" 2>/dev/null | head -n 1 || true)"
+            if [ -n "$did" ]; then
+              gh api -X DELETE "repos/${GITHUB_REPOSITORY}/releases/${did}" >/dev/null 2>&1 || true
+            fi
+          }
+          trap cleanup_draft EXIT
+
+          gh release create "$DRAFT_TAG" \
+            --draft \
+            --target "$BUILD_SHA" \
+            --prerelease \
+            --latest=false \
+            --title "$TITLE" \
+            --notes-file dist/experimental-notes.md \
+            dist/OUI-SPY-Lite-Experimental-arm64.apk \
+            dist/OUI-SPY-Lite-Experimental-armv7.apk \
+            dist/OUI-SPY-Lite-Experimental-universal.apk \
+            dist/app-manifest.json \
+            dist/ouispyblue-lite.bin \
+            dist/firmware-manifest.json \
+            dist/SHA256SUMS.txt
+
+          NEW_ID="$(gh api "repos/${GITHUB_REPOSITORY}/releases?per_page=20" \
+            --jq ".[] | select(.draft == true and .tag_name == \"${DRAFT_TAG}\") | .id" | head -n 1)"
+          test -n "$NEW_ID"
+
+          OLD_ID="$(gh api "repos/${GITHUB_REPOSITORY}/releases/tags/experimental" --jq '.id' 2>/dev/null || true)"
+          if [ -n "$OLD_ID" ]; then
+            gh api -X DELETE "repos/${GITHUB_REPOSITORY}/releases/${OLD_ID}"
           fi
+
+          gh api -X PATCH "repos/${GITHUB_REPOSITORY}/releases/${NEW_ID}" \
+            -f tag_name="experimental" \
+            -f target_commitish="$BUILD_SHA" \
+            -F draft=false \
+            -F prerelease=true \
+            -f make_latest="false" \
+            --jq '{id, tag_name, name, draft, prerelease, published_at}'
