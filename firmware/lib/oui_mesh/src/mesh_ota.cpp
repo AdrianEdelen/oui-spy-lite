@@ -1,5 +1,6 @@
 // Firmware updates over the ESP-NOW mesh. Protocol overview in mesh_ota.h.
 #include "mesh_ota.h"
+#include "ouispy_exp.h"
 #include "sdkconfig.h"
 #include "mesh.h"
 #include "c5_ota.h"
@@ -268,6 +269,19 @@ static void stageTick(uint32_t now) {
     }
 }
 
+#if OUISPY_EXP_FAST_USB_FLASH
+bool otaStageReceiving() {
+    return stageOpen && (uint32_t)(millis() - stageLastAt) < 60000;
+}
+
+void otaStageTick() {
+    stageTick(millis());
+}
+#else
+bool otaStageReceiving() { return false; }
+void otaStageTick() {}
+#endif
+
 bool otaStaged(uint32_t& size) { size = stageSize; return stageReady; }
 bool otaStagedC5() { return stageReady && stageC5; }
 
@@ -456,6 +470,9 @@ void otaSendBegin(const uint8_t target[3], uint16_t session) {
 bool otaOffering() { return txState == TX_OFFER; }
 
 void otaSendAbort() {
+#if OUISPY_EXP_FAST_USB_FLASH
+    if (stageOpen) stageDrop();
+#endif
     if (txState == TX_OFFER || txState == TX_SEND) txFail("aborted");
 }
 
@@ -682,10 +699,17 @@ void otaPrintStatus() {
         char sha[65] = "";
         if (stageReady)
             for (int i = 0; i < 32; i++) snprintf(sha + i * 2, 3, "%02x", stageSha[i]);
+#if OUISPY_EXP_FAST_USB_FLASH
+        Serial.printf("OTA {\"state\":\"idle\",\"staged\":%d,\"size\":%u,\"sha\":\"%s\",\"c5\":%d,\"running\":\"%s\",\"pending\":%d,"
+                      "\"psram_free\":%u,\"psram_largest\":%u,\"fast\":1,\"b64\":%u}\n",
+                      stageReady ? 1 : 0, stageSize, sha, stageC5 ? 1 : 0, run ? run->label : "?", st == ESP_OTA_IMG_PENDING_VERIFY ? 1 : 0,
+                      (unsigned)psramFree(), (unsigned)psramLargest(), (unsigned)OTA_STAGE_B64_MAX);
+#else
         Serial.printf("OTA {\"state\":\"idle\",\"staged\":%d,\"size\":%u,\"sha\":\"%s\",\"c5\":%d,\"running\":\"%s\",\"pending\":%d,"
                       "\"psram_free\":%u,\"psram_largest\":%u}\n",
                       stageReady ? 1 : 0, stageSize, sha, stageC5 ? 1 : 0, run ? run->label : "?", st == ESP_OTA_IMG_PENDING_VERIFY ? 1 : 0,
                       (unsigned)psramFree(), (unsigned)psramLargest());
+#endif
         return;
     }
     txReport(names[txState]);

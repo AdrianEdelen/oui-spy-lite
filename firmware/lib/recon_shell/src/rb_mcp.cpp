@@ -370,7 +370,7 @@ static const char *refused(const String &line)
     /* the card log's files are full of positions, sent as base64 the redaction cannot read */
     if (!s_loc && (v == "logget" || (v == "capget" && rest.startsWith("log/"))))
         return "the card's logs hold positions: they go over MCP only while a person shares location (SETTINGS > MCP > LOCATION)";
-    static const char *const k_gated[] = {"wipe", "rwipe", "capdel", "logdel", "fwbegin", "fwdata", "fwend", "fwself", "fwsend", "fwc5", "fwabort", "meshkey", "provisiondone", "blepin"};
+    static const char *const k_gated[] = {"wipe", "rwipe", "capdel", "logdel", "fwbegin", "fwdata", "fwdata64", "fwend", "fwself", "fwsend", "fwc5", "fwabort", "meshkey", "provisiondone", "blepin"};
     bool gated = v == "ble" && (rest.startsWith("forget") || rest == "0");
     /* the fleet key by sound: giving, taking, sending or accepting one (its state, stop and decline are not) */
     gated = gated || (v == "skey" && rest.length() && rest != "stats" && rest != "stop" && rest != "decline");

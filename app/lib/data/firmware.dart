@@ -32,6 +32,7 @@ import '../main.dart';
 import 'backend.dart';
 import 'dashboard.dart';
 import 'desk.dart' show deskBuild;
+import 'exp_flags.dart';
 import 'local_mesh.dart';
 import 'model.dart';
 import 'usb_link.dart' show boardLinks;
@@ -1043,6 +1044,8 @@ class FwRun extends ChangeNotifier {
     _end(_stop ? 'stopped' : '');
   }
 
+  static const _slowStageModes = {'detector', 'pcap', 'blesniff'};
+
   /// Steps 1 and 2 of every row, at once: the image goes to the board on the link one time
   /// for all of them (fwstatus first: a board that holds this very image is not sent it
   /// again), then that board checks and saves it. False when it failed (the run is over).
@@ -1061,41 +1064,76 @@ class FwRun extends ChangeNotifier {
     stage = 'probe';
     stageDetail = 'asking $name what it has staged';
     all('staging', 1, up, pct: 0, detail: '$stageDetail (fwstatus)');
-    final st = await mesh.nodeRun(board, 'fw_stage', {
-      'image': img.bytes,
-      'sha256': img.sha256,
-      'phase': (String p) {
-        switch (p) {
-          case 'begin':
-            stage = 'upload';
-            stageDetail = '0 of $kb KB';
-            all('staging', 1, up, pct: 0, detail: '$name makes room for $kb KB (fwbegin)');
-          case 'data':
-            rate.reset();
-          case 'end':
-            stage = 'check';
-            stagePct = 100;
-            stageDetail = '$name checks the SHA-256 and saves it';
-            all('checking', 2, check, spin: true, detail: '$name checks the SHA-256 and writes it to its spare slot (fwend): 10 to 30 s, its console busy meanwhile');
-          case 'verify':
-            all('checking', 2, check, spin: true, detail: 'no answer to fwend in ${LocalMesh.fwEndWait.inSeconds} s: asking $name whether it has it staged (fwstatus)');
-          case 'skip':
-            stage = 'skipped';
-            stagePct = 100;
-            all('staging', 1, up, pct: 100, detail: '$name already has this image staged (the same SHA-256 and size): no upload');
+
+    String? pausedMode;
+    if (ExpFlags.fastUsbFlash && mesh.label == 'usb' && !img.c5) {
+      final pre = await mesh.nodeRun(board, 'fw_status');
+      final idle = pre.r?['idle'] is Map ? (pre.r!['idle'] as Map).cast<String, dynamic>() : null;
+      final alreadyStaged = idle != null && fwStagedIs(idle, img.size, img.sha256, strict: true);
+      final fastFw = ((idle?['fast'] as num?)?.toInt() ?? 0) == 1;
+      if (!alreadyStaged && !fastFw) {
+        final node = App.I.m.nodes[board];
+        final tlmKind = '${node?.tlm['kind'] ?? ''}'.trim();
+        final nodeKind = tlmKind.isNotEmpty ? tlmKind : nodeKindOf(node?.fw ?? '');
+        if (isOuispyUnifiedKind(nodeKind)) {
+          var runningMode = '${node?.tlm['app'] ?? ''}'.trim();
+          if (runningMode.isEmpty) {
+            final mr = await mesh.nodeRun(board, 'raw', {'line': 'mode', 'silent': true});
+            runningMode = RegExp(r'^OK mode (\S+)').firstMatch('${mr.r?['reply'] ?? ''}')?.group(1) ?? '';
+          }
+          if (_slowStageModes.contains(runningMode)) {
+            all('staging', 1, up, pct: 0, detail: 'Pausing $runningMode mode for faster USB upload');
+            final p = await mesh.nodeRun(board, 'blue_mode', {'mode': '-', 'silent': true});
+            if (p.r != null) pausedMode = runningMode;
+          }
         }
-      },
-      'progress': (int done, int size) {
-        rate.add(done);
-        final p = size == 0 ? 0 : done * 100 ~/ size;
-        // a line a chunk: the rows a few times a second, and at every percent
-        if (p == stagePct && now().difference(shown) < const Duration(milliseconds: 300)) return;
-        shown = now();
-        stagePct = p;
-        stageDetail = _upNote(done, size, rate.perS);
-        if (stage == 'upload') all('staging', 1, up, pct: p, detail: stageDetail);
-      },
-    });
+      }
+    }
+
+    final ({Map<String, dynamic>? r, String? err}) st;
+    try {
+      st = await mesh.nodeRun(board, 'fw_stage', {
+        'image': img.bytes,
+        'sha256': img.sha256,
+        'phase': (String p) {
+          switch (p) {
+            case 'begin':
+              stage = 'upload';
+              stageDetail = '0 of $kb KB';
+              all('staging', 1, up, pct: 0, detail: '$name makes room for $kb KB (fwbegin)');
+            case 'data':
+              rate.reset();
+            case 'end':
+              stage = 'check';
+              stagePct = 100;
+              stageDetail = '$name checks the SHA-256 and saves it';
+              all('checking', 2, check, spin: true, detail: '$name checks the SHA-256 and writes it to its spare slot (fwend): 10 to 30 s, its console busy meanwhile');
+            case 'verify':
+              all('checking', 2, check, spin: true, detail: 'no answer to fwend in ${LocalMesh.fwEndWait.inSeconds} s: asking $name whether it has it staged (fwstatus)');
+            case 'skip':
+              stage = 'skipped';
+              stagePct = 100;
+              all('staging', 1, up, pct: 100, detail: '$name already has this image staged (the same SHA-256 and size): no upload');
+          }
+        },
+        'progress': (int done, int size) {
+          rate.add(done);
+          final p = size == 0 ? 0 : done * 100 ~/ size;
+          // a line a chunk: the rows a few times a second, and at every percent
+          if (p == stagePct && now().difference(shown) < const Duration(milliseconds: 300)) return;
+          shown = now();
+          stagePct = p;
+          stageDetail = _upNote(done, size, rate.perS);
+          if (stage == 'upload') all('staging', 1, up, pct: p, detail: stageDetail);
+        },
+      });
+    } finally {
+      if (pausedMode != null && mesh.link.open) {
+        try {
+          await mesh.nodeRun(board, 'blue_mode', {'mode': pausedMode, 'silent': true});
+        } catch (_) {}
+      }
+    }
     if (st.r == null) {
       final e = st.err ?? noAnswer;
       if (_stop) {
@@ -1278,6 +1316,7 @@ class FwRun extends ChangeNotifier {
     final m = App.I.m;
     final name = m.nodeName(id), link = m.nodeName(hub), kind = fwNames[img.kind] ?? img.kind;
     final self = id == mesh.selfId;
+    final pollEvery = (ExpFlags.fastUsbFlash && self && confirmEvery > const Duration(seconds: 4)) ? const Duration(seconds: 4) : confirmEvery;
     const title = 'Confirming its new build';
     final t0 = now();
     // the board on the phone's link keeps it once the app talks to its console again (the Recon's
@@ -1297,7 +1336,7 @@ class FwRun extends ChangeNotifier {
       fin.complete();
     }
 
-    String asking() => '${heard.isEmpty ? '' : '$heard. '}Asking $name for its build every ${fwSpan(confirmEvery)} (asked $asks ${asks == 1 ? 'time' : 'times'})';
+    String asking() => '${heard.isEmpty ? '' : '$heard. '}Asking $name for its build every ${fwSpan(pollEvery)} (asked $asks ${asks == 1 ? 'time' : 'times'})';
     void show() => _step(id, steps[id]!.state, detail: steps[id]!.state == 'confirming' ? asking() : heard);
     final sub = mesh.rstLines.where((r) => '${r['node']}'.toUpperCase() == id).listen((r) {
       final fw = '${r['fw'] ?? ''}'.trim();
@@ -1332,7 +1371,7 @@ class FwRun extends ChangeNotifier {
       show();
     });
     var linkDown = false;
-    var next = t0.add(confirmEvery); // the next status read
+    var next = t0.add(pollEvery); // the next status read
     while (!fin.isCompleted) {
       final since = now().difference(t0);
       if (_stop) {
@@ -1351,25 +1390,26 @@ class FwRun extends ChangeNotifier {
         }
         break;
       }
-      // its status every [confirmEvery] (while the phone's link is down, once it is back; while
+      // its status every [pollEvery] (while the phone's link is down, once it is back; while
       // another node is being offered its image, once that is done: the offer's rounds hold the
       // board's command channel, and a status read would keep the offer waiting; and never
       // within [busyWait] of another node's, whose rounds would turn this one away)
       final offering = steps.values.any((s) => s.state == 'offering');
-      if (!now().isBefore(next) && !offering && now().difference(_polled) >= busyWait) {
-        if (mesh.link.open) {
-          asks++;
-          linkDown = false;
-          _polled = now();
-          next = now().add(confirmEvery);
-          _step(id, 'confirming', step: step + 1, title: title, spin: true, detail: asking());
-          unawaited(mesh.nodeRun(id, 'status'));
-        } else if (!linkDown) {
+      if (!mesh.link.open) {
+        if (ExpFlags.fastUsbFlash && self) next = now();
+        if (!linkDown) {
           linkDown = true;
           _step(id, 'confirming', step: step + 1, title: title, spin: true, detail: 'the phone\'s $via link to $link is down: its build is asked for once it is back');
         }
+      } else if (!now().isBefore(next) && !offering && now().difference(_polled) >= busyWait) {
+        asks++;
+        linkDown = false;
+        _polled = now();
+        next = now().add(pollEvery);
+        _step(id, 'confirming', step: step + 1, title: title, spin: true, detail: asking());
+        unawaited(mesh.nodeRun(id, 'status'));
       }
-      await Future.any([fin.future, Future<void>.delayed(_tickOf(confirmEvery))]);
+      await Future.any([fin.future, Future<void>.delayed(_tickOf(pollEvery))]);
     }
     unawaited(sub.cancel());
   }

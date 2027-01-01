@@ -37,6 +37,8 @@
 #include "rb_dash.h"
 #include "rb_buzz.h"
 #include "rb_led.h"    /* the LED switch: the board's LED */
+#include "ouispy_exp.h"
+#include "mesh_ota.h"
 #include "rb_mesh.h"
 #include "rb_scan.h"
 #include "shell.h"
@@ -506,8 +508,15 @@ bool recon_console(const String &verb, const String &rest)
 /* ------------------------------------------------------------- service */
 void shell_service_tick(void)
 {
+#if OUISPY_EXP_FAST_USB_FLASH
+    if (!otaStageReceiving()) {
+        rb_crash_phase("service: mode");
+        ModeManager::tick();
+    }
+#else
     rb_crash_phase("service: mode");
     ModeManager::tick();
+#endif
     rb_crash_phase("service: mesh");
     rbmesh_tick();
     rb_crash_phase("service: capture");
@@ -550,7 +559,26 @@ void hl_run(void)
             rb_crash_service();
         }
         shell_service_tick();
+#if OUISPY_EXP_FAST_USB_FLASH
+        if (otaStageReceiving()) {
+            static uint32_t lastYieldMs = 0;
+            uint32_t nowMs = millis();
+            if ((uint32_t)(nowMs - lastYieldMs) >= 10) {
+                lastYieldMs = nowMs;
+                vTaskDelay(1);
+            } else if (!::Serial.available()) {
+                uint32_t waitStart = micros();
+                while (!::Serial.available() && (uint32_t)(micros() - waitStart) < 1000) {
+                    delayMicroseconds(50);
+                }
+                if (!::Serial.available()) vTaskDelay(1);
+            }
+        } else {
+            vTaskDelay(pdMS_TO_TICKS(5));
+        }
+#else
         vTaskDelay(pdMS_TO_TICKS(5));
+#endif
     }
 }
 
