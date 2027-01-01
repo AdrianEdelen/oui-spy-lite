@@ -15,6 +15,16 @@ on:
         required: false
         default: 'main'
         type: string
+      all_abis:
+        description: 'Build armeabi-v7a and universal APKs in addition to arm64-v8a'
+        required: false
+        default: false
+        type: boolean
+      rebuild_firmware:
+        description: 'Force ESP32-S3 firmware rebuild even if firmware sources did not change'
+        required: false
+        default: false
+        type: boolean
 
 concurrency:
   group: experimental-prerelease
@@ -24,50 +34,93 @@ permissions:
   contents: write
 
 jobs:
-  check:
-    name: Check if experimental commit changed
+  experimental:
+    name: Build & Publish Experimental
     runs-on: ubuntu-latest
-    outputs:
-      should_build: ${{ steps.cmp.outputs.should_build }}
-      sha: ${{ steps.cmp.outputs.sha }}
-      short_sha: ${{ steps.cmp.outputs.short_sha }}
+    env:
+      CCACHE_MAXSIZE: '256M'
+      CCACHE_COMPRESS: '1'
+      CCACHE_NOHASHDIR: '1'
     steps:
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.event_name == 'workflow_dispatch' && inputs.ref != '' && inputs.ref || github.ref }}
-          fetch-depth: 1
+          fetch-depth: 0
 
-      - name: Compare target commit with existing experimental tag
-        id: cmp
+      - name: Plan experimental build and reuse unchanged firmware
+        id: plan
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          EVENT_NAME: ${{ github.event_name }}
+          REBUILD_FIRMWARE: ${{ inputs.rebuild_firmware || 'false' }}
         run: |
+          set -euo pipefail
+          git fetch --tags origin || true
           SHA="$(git rev-parse HEAD)"
           SHORT_SHA="${SHA:0:7}"
           EXISTING_SHA="$(git ls-remote origin refs/tags/experimental | awk '{print $1}')"
           echo "sha=$SHA" >> "$GITHUB_OUTPUT"
           echo "short_sha=$SHORT_SHA" >> "$GITHUB_OUTPUT"
-          if [ "${{ github.event_name }}" = "push" ] && [ -n "$EXISTING_SHA" ] && [ "$EXISTING_SHA" = "$SHA" ]; then
+
+          if [ "$EVENT_NAME" = "push" ] && [ -n "$EXISTING_SHA" ] && [ "$EXISTING_SHA" = "$SHA" ]; then
             echo "Commit $SHORT_SHA is already published as experimental; skipping."
             echo "should_build=false" >> "$GITHUB_OUTPUT"
-          else
-            echo "Building experimental for commit $SHORT_SHA (previous tag: ${EXISTING_SHA:-none})."
-            echo "should_build=true" >> "$GITHUB_OUTPUT"
+            echo "need_fw_build=false" >> "$GITHUB_OUTPUT"
+            exit 0
           fi
 
-  firmware:
-    name: Build & Validate Experimental Firmware
-    needs: check
-    if: needs.check.outputs.should_build == 'true'
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ needs.check.outputs.sha }}
+          echo "should_build=true" >> "$GITHUB_OUTPUT"
+          echo "Building experimental for commit $SHORT_SHA (previous tag: ${EXISTING_SHA:-none})."
 
-      - uses: actions/setup-python@v5
+          NEED_FW=true
+          if [ "$REBUILD_FIRMWARE" != "true" ] && [ -n "$EXISTING_SHA" ] && git cat-file -e "${EXISTING_SHA}^{commit}" 2>/dev/null; then
+            FW_DIFF="$(git diff --name-only "$EXISTING_SHA" "$SHA" -- \
+              firmware/ shared/ tools/gen_alert_catalog.py tools/alert_catalog_gen.py tools/sync_firmware.py)"
+            if [ -z "$FW_DIFF" ]; then
+              echo "No firmware changes since $EXISTING_SHA; attempting to reuse published experimental firmware."
+              TMPD="$(mktemp -d)"
+              if gh release download experimental \
+                --pattern 'ouispyblue-lite.bin' \
+                --pattern 'firmware-manifest.json' \
+                --dir "$TMPD" && \
+                FW_COMMIT="$(python3 - "$TMPD/ouispyblue-lite.bin" "$TMPD/firmware-manifest.json" <<'PY'
+          import hashlib, json, pathlib, sys
+          bin_p = pathlib.Path(sys.argv[1])
+          man_p = pathlib.Path(sys.argv[2])
+          man = json.loads(man_p.read_text(encoding="utf-8"))
+          want = str(man.get("sha256", "")).strip().lower()
+          got = hashlib.sha256(bin_p.read_bytes()).hexdigest().lower()
+          if not want or want != got:
+              print(f"SHA mismatch: manifest={want} actual={got}", file=sys.stderr)
+              raise SystemExit(1)
+          print(str(man.get("commit", "")).strip())
+          PY
+                )"; then
+                python3 tools/sync_firmware.py \
+                  --bin "$TMPD/ouispyblue-lite.bin" \
+                  --tag experimental --channel experimental --commit "${FW_COMMIT:-$SHORT_SHA}"
+                NEED_FW=false
+                echo "Reused experimental firmware (commit ${FW_COMMIT:-unknown})."
+              else
+                echo "::notice::Could not reuse published experimental firmware; rebuilding."
+              fi
+              rm -rf "$TMPD"
+            else
+              echo "Firmware-related files changed:"
+              echo "$FW_DIFF"
+            fi
+          fi
+
+          echo "need_fw_build=$NEED_FW" >> "$GITHUB_OUTPUT"
+
+      - name: Setup Python for firmware build
+        if: steps.plan.outputs.should_build == 'true' && steps.plan.outputs.need_fw_build == 'true'
+        uses: actions/setup-python@v5
         with:
           python-version: '3.12'
 
       - name: Cache PlatformIO
+        if: steps.plan.outputs.should_build == 'true' && steps.plan.outputs.need_fw_build == 'true'
         uses: actions/cache@v4
         with:
           path: |
@@ -77,108 +130,110 @@ jobs:
           restore-keys: |
             pio-${{ runner.os }}-
 
+      - name: Cache PlatformIO libdeps
+        if: steps.plan.outputs.should_build == 'true' && steps.plan.outputs.need_fw_build == 'true'
+        uses: actions/cache@v4
+        with:
+          path: firmware/ouispy/.pio/libdeps
+          key: pio-libdeps-${{ runner.os }}-${{ hashFiles('firmware/common.ini', 'firmware/ouispy/platformio.ini') }}
+          restore-keys: |
+            pio-libdeps-${{ runner.os }}-
+
+      - name: Restore ccache
+        id: ccache_restore
+        if: steps.plan.outputs.should_build == 'true' && steps.plan.outputs.need_fw_build == 'true'
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/.ccache
+          key: pio-ccache-${{ runner.os }}-${{ hashFiles('firmware/common.ini', 'firmware/ouispy/platformio.ini') }}-${{ github.sha }}
+          restore-keys: |
+            pio-ccache-${{ runner.os }}-${{ hashFiles('firmware/common.ini', 'firmware/ouispy/platformio.ini') }}-
+            pio-ccache-${{ runner.os }}-
+
+      - name: Ensure ccache is installed
+        if: steps.plan.outputs.should_build == 'true' && steps.plan.outputs.need_fw_build == 'true'
+        run: command -v ccache >/dev/null 2>&1 || (sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends ccache)
+
       - name: Install PlatformIO
+        if: steps.plan.outputs.should_build == 'true' && steps.plan.outputs.need_fw_build == 'true'
         run: pip install --upgrade platformio
 
       - name: Check alert catalog consistency
+        if: steps.plan.outputs.should_build == 'true' && steps.plan.outputs.need_fw_build == 'true'
         run: python3 tools/gen_alert_catalog.py --check
 
-      - name: Run firmware host unit test (Experimental)
-        working-directory: firmware
-        run: |
-          g++ -std=gnu++17 -O1 -Wall -Wextra -DOUISPY_EXPERIMENTAL=1 \
-            -I test/host/buzz_stub -I lib/oui_mesh/src \
-            test/host/rb_buzz_lite_test.cpp -o /tmp/rb_buzz_lite_test_exp
-          /tmp/rb_buzz_lite_test_exp
-
-          g++ -std=gnu++17 -O1 -Wall -Wextra \
-            -I lib/oui_mesh/src \
-            test/host/fw_codec_test.cpp -o /tmp/fw_codec_test
-          /tmp/fw_codec_test
-
-          OUT="/tmp/mesh_ota_exp"
-          rm -rf "$OUT" && mkdir -p "$OUT"
-          OTA_F="-std=gnu++17 -O1 -g -Wall -Wno-unused-function -Wno-format-truncation -Wno-unknown-warning-option -DOUISPY_EXPERIMENTAL=1 -I test/host/ota_stubs -I test/host/stubs -I lib/oui_mesh/src -I lib/recon_link/src"
-          g++ $OTA_F -DMESH_OTA_SIDE=home -c test/host/mesh_ota_test.cpp -o "$OUT/home.o"
-          g++ $OTA_F -DMESH_OTA_SIDE=node -c test/host/mesh_ota_test.cpp -o "$OUT/node.o"
-          g++ $OTA_F -DMESH_OTA_SIDE=node2 -c test/host/mesh_ota_test.cpp -o "$OUT/node2.o"
-          g++ $OTA_F -c test/host/mesh_ota_test.cpp -o "$OUT/main.o"
-          g++ "$OUT/home.o" "$OUT/node.o" "$OUT/node2.o" "$OUT/main.o" -o "$OUT/mesh_ota_test"
-          "$OUT/mesh_ota_test"
+      - name: Run firmware host unit tests (Experimental)
+        if: steps.plan.outputs.should_build == 'true' && steps.plan.outputs.need_fw_build == 'true'
+        run: bash tools/run_host_tests.sh --mode experimental
 
       - name: Build ouispy experimental firmware
+        if: steps.plan.outputs.should_build == 'true' && steps.plan.outputs.need_fw_build == 'true'
         working-directory: firmware/ouispy
-        run: pio run -e ouispy_experimental
+        run: |
+          pio run -e ouispy_experimental
+          ccache -s || true
 
       - name: Sync firmware into app assets and dist/
+        if: steps.plan.outputs.should_build == 'true' && steps.plan.outputs.need_fw_build == 'true'
         env:
-          SHORT_SHA: ${{ needs.check.outputs.short_sha }}
+          SHORT_SHA: ${{ steps.plan.outputs.short_sha }}
         run: |
           python3 tools/sync_firmware.py \
             --bin firmware/ouispy/.pio/build/ouispy_experimental/firmware.bin \
             --tag experimental --channel experimental --commit "$SHORT_SHA"
 
       - name: Run OUI-SPY Doctor CLI tests
+        if: steps.plan.outputs.should_build == 'true' && steps.plan.outputs.need_fw_build == 'true'
         run: python3 tools/test_ouispy_doctor.py
 
-      - name: Upload experimental firmware bundle
-        uses: actions/upload-artifact@v4
+      - name: Save ccache
+        if: steps.plan.outputs.should_build == 'true' && steps.plan.outputs.need_fw_build == 'true' && github.ref == 'refs/heads/main' && steps.ccache_restore.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
         with:
-          name: firmware-bundle-experimental
-          if-no-files-found: error
-          retention-days: 1
-          path: |
-            dist/ouispyblue-lite.bin
-            dist/firmware-manifest.json
-            app/assets/firmware/ouispyblue.bin
-            app/assets/firmware/manifest.json
-
-  publish:
-    name: Build Experimental APKs & Publish Pre-release
-    needs: [check, firmware]
-    if: needs.check.outputs.should_build == 'true'
-    runs-on: ubuntu-latest
-    steps:
-      - name: Free runner disk space
-        run: |
-          df -h
-          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup /usr/local/share/boost /usr/local/lib/android/sdk/ndk /opt/hostedtoolcache/CodeQL
-          df -h
-
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ needs.check.outputs.sha }}
-          fetch-depth: 0
-
-      - name: Fetch tags for release notes comparison
-        run: git fetch --tags origin || true
-
-      - name: Download experimental firmware bundle
-        uses: actions/download-artifact@v4
-        with:
-          name: firmware-bundle-experimental
-          path: .
+          path: ~/.ccache
+          key: pio-ccache-${{ runner.os }}-${{ hashFiles('firmware/common.ini', 'firmware/ouispy/platformio.ini') }}-${{ github.sha }}
 
       - name: Verify firmware artifact paths
-        run: |
-          ls -la dist/ouispyblue-lite.bin dist/firmware-manifest.json app/assets/firmware/ouispyblue.bin app/assets/firmware/manifest.json
+        if: steps.plan.outputs.should_build == 'true'
+        run: ls -la dist/ouispyblue-lite.bin dist/firmware-manifest.json app/assets/firmware/ouispyblue.bin app/assets/firmware/manifest.json
 
-      - uses: actions/setup-java@v4
+      - name: Ensure sufficient runner disk space
+        if: steps.plan.outputs.should_build == 'true'
+        run: |
+          AVAIL_GB="$(df -BG --output=avail / | tail -n 1 | tr -dc '0-9')"
+          echo "Available disk space on /: ${AVAIL_GB}G"
+          if [ "${AVAIL_GB:-0}" -lt 25 ]; then
+            echo "Low disk space (<25G); pruning non-Android toolchains (preserving NDK/CMake)."
+            sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup /usr/local/share/boost /opt/hostedtoolcache/CodeQL
+            df -h /
+          fi
+
+      - name: Setup Java
+        if: steps.plan.outputs.should_build == 'true'
+        uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '21'
 
-      - uses: subosito/flutter-action@v2
+      - name: Setup Gradle
+        if: steps.plan.outputs.should_build == 'true'
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Setup Flutter
+        if: steps.plan.outputs.should_build == 'true'
+        uses: subosito/flutter-action@v2
         with:
           flutter-version: '3.50.0'
           channel: stable
           cache: true
 
       - name: Install Flutter dependencies
+        if: steps.plan.outputs.should_build == 'true'
         working-directory: app
         run: flutter pub get
 
       - name: Analyze Flutter app
+        if: steps.plan.outputs.should_build == 'true'
         working-directory: app
         run: |
           flutter analyze --no-pub 2>&1 | tee /tmp/analyze.log
@@ -188,12 +243,14 @@ jobs:
           fi
 
       - name: Run Flutter tests (Experimental flags)
+        if: steps.plan.outputs.should_build == 'true'
         working-directory: app
         env:
-          SHORT_SHA: ${{ needs.check.outputs.short_sha }}
-        run: flutter test --no-pub --dart-define=APP_CHANNEL=experimental --dart-define=APP_BUILD_SHA="$SHORT_SHA"
+          SHORT_SHA: ${{ steps.plan.outputs.short_sha }}
+        run: flutter test --no-pub -j "$(nproc)" --dart-define=APP_CHANNEL=experimental --dart-define=APP_BUILD_SHA="$SHORT_SHA"
 
       - name: Configure optional Android release keystore
+        if: steps.plan.outputs.should_build == 'true'
         env:
           ANDROID_KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
@@ -214,11 +271,13 @@ jobs:
           fi
 
       - name: Accept Android SDK licenses
+        if: steps.plan.outputs.should_build == 'true'
         run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null 2>&1 || true
 
       - name: Compute experimental version metadata
+        if: steps.plan.outputs.should_build == 'true'
         env:
-          SHORT_SHA: ${{ needs.check.outputs.short_sha }}
+          SHORT_SHA: ${{ steps.plan.outputs.short_sha }}
         run: |
           BASE_VER="$(awk '/^version:/{print $2; exit}' app/pubspec.yaml | cut -d+ -f1)"
           EXPERIMENTAL_VERSION_CODE="$(( $(date -u +%s) / 60 ))"
@@ -231,35 +290,65 @@ jobs:
           } >> "$GITHUB_ENV"
           echo "Experimental version: $EXPERIMENTAL_VERSION_NAME ($EXPERIMENTAL_VERSION_CODE)"
 
-      - name: Build split-per-ABI experimental release APKs
+      - name: Build split-per-ABI experimental release APK(s)
+        if: steps.plan.outputs.should_build == 'true'
         working-directory: app
         env:
-          SHORT_SHA: ${{ needs.check.outputs.short_sha }}
+          SHORT_SHA: ${{ steps.plan.outputs.short_sha }}
+          ALL_ABIS: ${{ inputs.all_abis || 'false' }}
+          GRADLE_OPTS: -Dorg.gradle.vfs.watch=false
         run: |
+          if [ "$ALL_ABIS" = "true" ]; then
+            TARGET_PLATFORMS="android-arm64,android-arm"
+          else
+            # Keep --split-per-abi so arm64-v8a retains Flutter's +2000 versionCode offset.
+            TARGET_PLATFORMS="android-arm64"
+          fi
           flutter build apk --release --split-per-abi \
+            --target-platform "$TARGET_PLATFORMS" \
+            --no-pub \
             --dart-define=APP_CHANNEL=experimental \
             --dart-define=APP_BUILD_SHA="$SHORT_SHA" \
             --dart-define=APP_VERSION="$EXPERIMENTAL_VERSION_NAME" \
             --dart-define=APP_BUILD="$EXPERIMENTAL_VERSION_CODE"
 
       - name: Build universal experimental release APK
+        if: steps.plan.outputs.should_build == 'true' && inputs.all_abis == true
         working-directory: app
         env:
-          SHORT_SHA: ${{ needs.check.outputs.short_sha }}
+          SHORT_SHA: ${{ steps.plan.outputs.short_sha }}
+          GRADLE_OPTS: -Dorg.gradle.vfs.watch=false
         run: |
           flutter build apk --release \
+            --target-platform android-arm64,android-arm \
+            --no-pub \
             --dart-define=APP_CHANNEL=experimental \
             --dart-define=APP_BUILD_SHA="$SHORT_SHA" \
             --dart-define=APP_VERSION="$EXPERIMENTAL_VERSION_NAME" \
             --dart-define=APP_BUILD="$EXPERIMENTAL_VERSION_CODE"
 
       - name: Collect experimental artifacts, verify APK, generate app-manifest.json, and write SHA256SUMS.txt
+        if: steps.plan.outputs.should_build == 'true'
         env:
-          SHORT_SHA: ${{ needs.check.outputs.short_sha }}
+          SHORT_SHA: ${{ steps.plan.outputs.short_sha }}
+          ALL_ABIS: ${{ inputs.all_abis || 'false' }}
         run: |
           cp app/build/app/outputs/flutter-apk/app-arm64-v8a-release.apk dist/OUI-SPY-Lite-Experimental-arm64.apk
-          cp app/build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk dist/OUI-SPY-Lite-Experimental-armv7.apk
-          cp app/build/app/outputs/flutter-apk/app-release.apk dist/OUI-SPY-Lite-Experimental-universal.apk
+          APK_ARGS=(--apk "arm64-v8a=dist/OUI-SPY-Lite-Experimental-arm64.apk")
+          SHA_FILES=(OUI-SPY-Lite-Experimental-arm64.apk)
+
+          if [ "$ALL_ABIS" = "true" ]; then
+            cp app/build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk dist/OUI-SPY-Lite-Experimental-armv7.apk
+            cp app/build/app/outputs/flutter-apk/app-release.apk dist/OUI-SPY-Lite-Experimental-universal.apk
+            APK_ARGS+=(
+              --apk "armeabi-v7a=dist/OUI-SPY-Lite-Experimental-armv7.apk"
+              --apk "universal=dist/OUI-SPY-Lite-Experimental-universal.apk"
+            )
+            SHA_FILES+=(
+              OUI-SPY-Lite-Experimental-armv7.apk
+              OUI-SPY-Lite-Experimental-universal.apk
+            )
+          fi
 
           AAPT2="$(find "$ANDROID_HOME/build-tools" -name aapt2 | sort -V | tail -n 1)"
           test -n "$AAPT2"
@@ -290,22 +379,22 @@ jobs:
             --expected-package com.ouispy.lite.experimental \
             --expected-label "OUI-SPY Lite Experimental" \
             --aapt2 "$AAPT2" \
-            --apk "arm64-v8a=dist/OUI-SPY-Lite-Experimental-arm64.apk" \
-            --apk "armeabi-v7a=dist/OUI-SPY-Lite-Experimental-armv7.apk" \
-            --apk "universal=dist/OUI-SPY-Lite-Experimental-universal.apk" \
+            "${APK_ARGS[@]}" \
             --out dist/app-manifest.json
 
           (
             cd dist
-            sha256sum OUI-SPY-Lite-Experimental-arm64.apk OUI-SPY-Lite-Experimental-armv7.apk OUI-SPY-Lite-Experimental-universal.apk app-manifest.json ouispyblue-lite.bin firmware-manifest.json > SHA256SUMS.txt
+            sha256sum "${SHA_FILES[@]}" app-manifest.json ouispyblue-lite.bin firmware-manifest.json > SHA256SUMS.txt
             cat SHA256SUMS.txt
           )
 
       - name: Update experimental tag and publish rolling pre-release
+        if: steps.plan.outputs.should_build == 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          BUILD_SHA: ${{ needs.check.outputs.sha }}
-          SHORT_SHA: ${{ needs.check.outputs.short_sha }}
+          BUILD_SHA: ${{ steps.plan.outputs.sha }}
+          SHORT_SHA: ${{ steps.plan.outputs.short_sha }}
+          ALL_ABIS: ${{ inputs.all_abis || 'false' }}
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
@@ -339,6 +428,20 @@ jobs:
           } > dist/experimental-notes.md
           cat dist/experimental-notes.md
 
+          ASSETS=(dist/OUI-SPY-Lite-Experimental-arm64.apk)
+          if [ "$ALL_ABIS" = "true" ]; then
+            ASSETS+=(
+              dist/OUI-SPY-Lite-Experimental-armv7.apk
+              dist/OUI-SPY-Lite-Experimental-universal.apk
+            )
+          fi
+          ASSETS+=(
+            dist/app-manifest.json
+            dist/ouispyblue-lite.bin
+            dist/firmware-manifest.json
+            dist/SHA256SUMS.txt
+          )
+
           DRAFT_TAG="draft-exp-${GITHUB_RUN_ID}-${SHORT_SHA}"
           cleanup_draft() {
             local did
@@ -357,13 +460,7 @@ jobs:
             --latest=false \
             --title "$TITLE" \
             --notes-file dist/experimental-notes.md \
-            dist/OUI-SPY-Lite-Experimental-arm64.apk \
-            dist/OUI-SPY-Lite-Experimental-armv7.apk \
-            dist/OUI-SPY-Lite-Experimental-universal.apk \
-            dist/app-manifest.json \
-            dist/ouispyblue-lite.bin \
-            dist/firmware-manifest.json \
-            dist/SHA256SUMS.txt
+            "${ASSETS[@]}"
 
           NEW_ID="$(gh api "repos/${GITHUB_REPOSITORY}/releases?per_page=20" \
             --jq ".[] | select(.draft == true and .tag_name == \"${DRAFT_TAG}\") | .id" | head -n 1)"
