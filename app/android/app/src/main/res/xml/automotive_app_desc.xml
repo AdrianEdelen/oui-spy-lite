@@ -1,5 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<!-- Android Auto: the app draws by Google's templates (AutoService) -->
-<automotiveApp>
-    <uses name="template" />
-</automotiveApp>

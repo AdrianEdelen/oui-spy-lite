@@ -1,9 +1,0 @@
-#include "../../Flutter/Flutter-Debug.xcconfig"
-#include "Warnings.xcconfig"
-
-// One architecture per build: Flutter 3.41 checks a two-architecture build with
-// `lipo <file> -verify_arch arm64 x86_64`, which Xcode 27's lipo refuses
-// ("-verify_arch requires exactly one input file"). A release is still universal:
-// tool/release.sh builds this (arm64), then Intel with FLUTTER_XCODE_ARCHS=x86_64, and
-// tool/mac_universal.sh joins the two into one app.
-ARCHS = arm64
