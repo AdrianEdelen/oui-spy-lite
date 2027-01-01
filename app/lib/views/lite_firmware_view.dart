@@ -17,7 +17,8 @@ Future<bool> showRepoConfigDialog(BuildContext context) async {
   if (!context.mounted) return false;
 
   final repoCtrl = TextEditingController(text: currentRepo);
-  final tokCtrl = TextEditingController(text: currentTok);
+  final tokCtrl = TextEditingController();
+  bool clearTok = false;
   String err = '';
 
   final saved = await showDialog<bool>(
@@ -46,11 +47,23 @@ Future<bool> showRepoConfigDialog(BuildContext context) async {
                 obscureText: true,
                 autocorrect: false,
                 enableSuggestions: false,
-                decoration: const InputDecoration(hintText: 'github_pat_...'),
+                onChanged: (_) {
+                  if (clearTok) setDlg(() => clearTok = false);
+                },
+                decoration: InputDecoration(
+                  hintText: currentTok.isNotEmpty && !clearTok
+                      ? 'Token saved (enter new to replace)'
+                      : 'github_pat_...',
+                ),
                 style: T.code,
               ),
               const SizedBox(height: 6),
-              const Text('Stored in encrypted device storage and sent only to api.github.com.', style: T.meta),
+              Text(
+                clearTok
+                    ? 'Saved token will be removed when you save.'
+                    : 'Stored in encrypted device storage and sent only to api.github.com.',
+                style: T.meta.copyWith(color: clearTok ? C.amber : C.muted),
+              ),
               if (err.isNotEmpty) ...[
                 const SizedBox(height: 10),
                 Text(err, style: T.meta.copyWith(color: C.red)),
@@ -63,19 +76,26 @@ Future<bool> showRepoConfigDialog(BuildContext context) async {
             onPressed: () => Navigator.of(ctx).pop(false),
             child: const Text('Cancel'),
           ),
-          if (currentTok.isNotEmpty)
+          if (currentTok.isNotEmpty && !clearTok)
             TextButton(
               onPressed: () {
                 tokCtrl.clear();
-                setDlg(() {});
+                setDlg(() => clearTok = true);
               },
               child: const Text('Clear token', style: TextStyle(color: C.amber)),
             ),
           TextButton(
             onPressed: () async {
               try {
+                final repoChanged = repoCtrl.text.trim() != currentRepo;
                 await RepoFwService.I.setRepo(repoCtrl.text);
-                await RepoFwService.I.setToken(tokCtrl.text);
+                if (clearTok) {
+                  await RepoFwService.I.setToken('');
+                } else if (tokCtrl.text.trim().isNotEmpty) {
+                  await RepoFwService.I.setToken(tokCtrl.text);
+                } else if (repoChanged) {
+                  // RepoFwService.setRepo already clears the token when repo changes.
+                }
                 if (ctx.mounted) Navigator.of(ctx).pop(true);
               } catch (e) {
                 setDlg(() => err = '$e');
@@ -244,12 +264,17 @@ class _LiteFirmwareViewState extends State<LiteFirmwareView> {
       context,
       'Local firmware image',
       '',
-      hint: '/path/to/ouispyblue-lite.bin or https://...',
+      hint: '/path/to/ouispyblue-lite.bin',
     );
     if (where == null || where.trim().isEmpty) return;
+    final path = where.trim();
+    if (path.toLowerCase().startsWith('http://') || path.toLowerCase().startsWith('https://')) {
+      setState(() => _localErr = 'URLs are not allowed here. Use GitHub Release above or a local .bin file path.');
+      return;
+    }
     setState(() => _localErr = '');
     try {
-      final img = await fwLoad(where.trim());
+      final img = await fwLoad(path);
       if (img.chip != chipEsp32s3 || img.kind != ouispyBlueKind) {
         throw FwError('Image must be an ESP32-S3 ouispyblue firmware binary');
       }
@@ -612,7 +637,7 @@ class _LiteFirmwareViewState extends State<LiteFirmwareView> {
               const Padding(
                 padding: EdgeInsets.fromLTRB(20, 10, 20, 0),
                 child: Text(
-                  'The image is verified (ESP32-S3, ouispyblue marker, SHA-256) before flashing over Bluetooth or USB. Keep the board powered while it restarts.',
+                  'GitHub releases and bundled images are checked against SHA-256 and firmware headers (ESP32-S3, ouispyblue). Local files are checked by firmware header only. Keep the board powered while it restarts.',
                   style: T.meta,
                 ),
               ),

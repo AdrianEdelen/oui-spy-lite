@@ -77,6 +77,8 @@ void main() {
     final text = rep.toPlainText();
     expect(text, isNot(contains('123456')));
     expect(text, isNot(contains('TopSecretPw')));
+    expect(text, isNot(contains('37.77490')));
+    expect(text, isNot(contains('-122.41940')));
     expect(text, contains('blepin ***'));
     expect(text, contains('ap_pass=***'));
   });
@@ -119,7 +121,7 @@ void main() {
     expect(rep.snapshot.ledOn, isFalse);
   });
 
-  test('4. unhealthy board fails memory, stability, ble, detector and warns on buzzer mask mismatch', () {
+  test('4. unhealthy board fails memory, stability, ble, detector and ignores independent phone mask', () {
     final snap = BoardSnapshot(transport: 'USB')
       ..applyDiag({
         'v': 1,
@@ -151,8 +153,36 @@ void main() {
     expect(byId['stability']!.status, DoctorStatus.fail);
     expect(byId['ble']!.status, DoctorStatus.fail);
     expect(byId['detector']!.status, DoctorStatus.fail);
-    expect(byId['buzzer']!.status, DoctorStatus.warn);
+    expect(byId['buzzer']!.status, DoctorStatus.pass);
     expect(byId['buzzer']!.summary, contains('0x05'));
-    expect(byId['buzzer']!.summary, contains('0x7f'));
+  });
+
+  test('5. echoed phone lines do not count as board RX and negative RF deltas warn', () async {
+    final console = StreamController<ConsoleLine>.broadcast();
+    final doc = BoardDoctor(
+      attached: () => true,
+      transport: () => 'BLE',
+      send: (cmd) async {
+        console.add(ConsoleLine(1, 'phone', cmd));
+        return true;
+      },
+      consoleStream: () => console.stream,
+      sampleDuration: Duration.zero,
+      probeTimeout: const Duration(milliseconds: 20),
+    );
+    final rep = await doc.run();
+    await console.close();
+    final byId = {for (final c in rep.checks) c.id: c};
+    expect(byId['link']!.status, DoctorStatus.fail);
+
+    final rebootSnap = BoardSnapshot(transport: 'USB')
+      ..applyTlm({'id': '712B3C', 'kind': 'ouispyblue', 'app': 'detector', 'wdon': 1, 'wd': [50, 80]})
+      ..applyTlm({'id': '712B3C', 'kind': 'ouispyblue', 'app': 'detector', 'wdon': 1, 'wd': [5, 10]});
+    final rChecks = BoardDoctor.evaluateChecks(rebootSnap, linesHeard: 2);
+    final rById = {for (final c in rChecks) c.id: c};
+    expect(rById['wifi_rf']!.status, DoctorStatus.warn);
+    expect(rById['wifi_rf']!.summary, contains('reset'));
+    expect(rById['ble_rf']!.status, DoctorStatus.warn);
+    expect(rById['ble_rf']!.summary, contains('reset'));
   });
 }

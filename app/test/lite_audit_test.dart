@@ -17,14 +17,21 @@ import 'package:ouispy_mesh/data/local_mesh.dart';
 import 'package:ouispy_mesh/data/model.dart';
 import 'package:ouispy_mesh/data/settings.dart';
 import 'package:ouispy_mesh/data/sounds.dart';
+import 'package:ouispy_mesh/data/store.dart';
 import 'package:ouispy_mesh/data/tones.dart';
 import 'package:ouispy_mesh/data/usb_link.dart';
 import 'package:ouispy_mesh/data/wardrive.dart';
 import 'package:ouispy_mesh/main.dart';
 import 'package:ouispy_mesh/theme.dart';
-import 'package:ouispy_mesh/views/follow_view.dart' show setFollowMine, setKnownDevice;
+import 'package:ouispy_mesh/views/console_view.dart';
+import 'package:ouispy_mesh/views/doctor_view.dart';
+import 'package:ouispy_mesh/views/follow_view.dart' show FollowSettings, setFollowMine, setKnownDevice;
+import 'package:ouispy_mesh/views/lite_device_view.dart';
 import 'package:ouispy_mesh/views/lite_firmware_view.dart';
 import 'package:ouispy_mesh/views/lite_settings_view.dart';
+import 'package:ouispy_mesh/views/lite_signatures_view.dart';
+import 'package:ouispy_mesh/views/pairing_pin.dart';
+import 'package:ouispy_mesh/views/saved_maps_view.dart';
 import 'package:ouispy_mesh/views/track_view.dart' show TrackView, mergedSignals;
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -326,6 +333,7 @@ void main() {
 
     await tester.tap(find.text('Track'));
     await tester.pump();
+    await tester.pump(const Duration(milliseconds: 150));
     expect(find.text('TrackBody'), findsOneWidget);
   });
 
@@ -371,7 +379,7 @@ void main() {
 
   test('10. LocalMesh sets selfId from RST on a solo board before any TLM arrives', () async {
     final link = _FakeLineLink();
-    final mesh = LocalMesh(Model(), link);
+    final mesh = LocalMesh(Model(), link, store: MeshStore.test(null, false));
     await mesh.start();
     link.emit('RST {"node":"a1b2c3","fw":"Dec31 21:59:23U","role":"remote","ch":6}');
     await Future<void>.delayed(Duration.zero);
@@ -480,6 +488,10 @@ void main() {
   });
 
   testWidgets('15. fresh offline startup shows Offline, No OUI-SPY connected, and 1-line Board Buzzer Volume row', (tester) async {
+    tester.view.physicalSize = const Size(420, 1600);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
     SharedPreferences.setMockInitialValues({});
     FlutterSecureStorage.setMockInitialValues({});
     final m = Model();
@@ -525,9 +537,11 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 50));
 
-    expect(find.text('Board Buzzer Volume'), findsOneWidget);
-    expect(find.text('Connect board to adjust'), findsOneWidget);
-    expect(find.text('--'), findsOneWidget);
+    expect(find.text('OUI-SPY Board'), findsOneWidget);
+    expect(find.text('Board offline — connect over Bluetooth or USB to edit board settings.'), findsOneWidget);
+    expect(find.text('This Phone'), findsOneWidget);
+    expect(find.text('Board Buzzer'), findsNothing);
+    expect(find.text('What to Detect'), findsNothing);
     expect(find.text('Stock firmware detected'), findsNothing);
     // Only the phone volume slider is shown when offline (no dead board slider).
     expect(find.byType(Slider), findsOneWidget);
@@ -544,14 +558,20 @@ void main() {
   });
 
   testWidgets('16. closed LocalMesh stays Offline, shows stock install row, live RX tail on Lite TLM, and resets on link drop', (tester) async {
+    tester.view.physicalSize = const Size(420, 1600);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
     SharedPreferences.setMockInitialValues({});
     FlutterSecureStorage.setMockInitialValues({});
     final m = Model();
     final s = Settings();
     await s.load();
     Board.I.detach();
-    final link = _FakeLineLink(label: 'fake-ble');
-    final bleMesh = LocalMesh(m, link);
+    final (link, bleMesh) = (await tester.runAsync(() async {
+      final l = _FakeLineLink(label: 'fake-ble');
+      return (l, LocalMesh(m, l, store: MeshStore.test(null, false)));
+    }))!;
     App.I = App.forTest(m, s, Dashboard(m, s))..ble = bleMesh;
     applyReconTheme(reconThemeIndex(s.theme));
     liteTab.value = 0;
@@ -626,8 +646,10 @@ void main() {
     expect(find.textContaining('RX #'), findsNothing);
     expect(find.text('No OUI-SPY connected'), findsOneWidget);
 
-    await tester.runAsync(() => bleMesh.stop());
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump(const Duration(milliseconds: 150));
     Board.I.detach();
+    await tester.runAsync(() => bleMesh.stop());
     Wardrive.I.cancelTimersForTest();
   });
 
@@ -640,8 +662,8 @@ void main() {
     Board.I.detach();
     final usbLink = _FakeLineLink(label: 'fake-usb');
     final bleLink = _FakeLineLink(label: 'fake-ble');
-    final usbMesh = LocalMesh(m, usbLink);
-    final bleMesh = LocalMesh(m, bleLink);
+    final usbMesh = LocalMesh(m, usbLink, store: MeshStore.test(null, false));
+    final bleMesh = LocalMesh(m, bleLink, store: MeshStore.test(null, false));
     await bleMesh.start();
 
     App.I = App.forTest(m, s, Dashboard(m, s))
@@ -682,7 +704,7 @@ void main() {
     await s.load();
     Board.I.detach();
     final link = _FakeLineLink(label: 'fake-ble');
-    final bleMesh = LocalMesh(m, link);
+    final bleMesh = LocalMesh(m, link, store: MeshStore.test(null, false));
     await bleMesh.start();
     App.I = App.forTest(m, s, Dashboard(m, s))..ble = bleMesh;
     App.I.rewire();
@@ -752,21 +774,357 @@ void main() {
     Board.I.detach();
     Wardrive.I.cancelTimersForTest();
   });
+
+  testWidgets('20. pre-TLM shows Syncing state with disabled switches; stock RST reports buzzer/led without Lite FW', (tester) async {
+    tester.view.physicalSize = const Size(420, 1600);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    SharedPreferences.setMockInitialValues({});
+    FlutterSecureStorage.setMockInitialValues({});
+    final m = Model();
+    final s = Settings();
+    await s.load();
+    Board.I.detach();
+    final (link, bleMesh) = (await tester.runAsync(() async {
+      final l = _FakeLineLink(label: 'fake-ble');
+      return (l, LocalMesh(m, l, store: MeshStore.test(null, false)));
+    }))!;
+    App.I = App.forTest(m, s, Dashboard(m, s))..ble = bleMesh;
+    applyReconTheme(reconThemeIndex(s.theme));
+    liteTab.value = 0;
+    App.I.rewire();
+
+    await tester.runAsync(() => bleMesh.start());
+    await tester.pumpWidget(
+      const OuiSpyApp(
+        home: Shell(
+          pages: [TrackView(), SizedBox.shrink(), LiteSettingsView()],
+        ),
+      ),
+    );
+    await tester.pump(const Duration(milliseconds: 50));
+
+    expect(Board.I.attached, isTrue);
+    expect(Board.I.isTracking, isFalse);
+    expect(find.text('Syncing...'), findsWidgets);
+
+    await tester.tap(find.text('Settings'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(find.text('Syncing from board...'), findsWidgets);
+
+    Finder switchFor(String title) => find.descendant(
+      of: find.ancestor(of: find.text(title), matching: find.byType(Tile)),
+      matching: find.byType(Switch),
+    );
+    expect(switchFor('Board Buzzer'), findsOneWidget);
+    expect(switchFor('Alert LED'), findsOneWidget);
+    expect(tester.widget<Switch>(switchFor('Board Buzzer')).onChanged, isNull);
+    expect(tester.widget<Switch>(switchFor('Alert LED')).onChanged, isNull);
+
+    await tester.runAsync(() async {
+      link.emit('RST {"node":"A1B2C3","fw":"Dec31 21:59:23U","role":"solo","ch":6,"buzzer":1,"led":0}');
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+    });
+    await tester.pump(const Duration(milliseconds: 150));
+
+    expect(Board.I.hasLiteFw, isFalse);
+    expect(Board.I.buzzerOn, isTrue);
+    expect(Board.I.ledOn, isFalse);
+    final postBuzzer = tester.widget<Switch>(switchFor('Board Buzzer'));
+    final postLed = tester.widget<Switch>(switchFor('Alert LED'));
+    expect(postBuzzer.value, isTrue);
+    expect(postBuzzer.onChanged, isNotNull);
+    expect(postLed.value, isFalse);
+    expect(postLed.onChanged, isNotNull);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump(const Duration(milliseconds: 150));
+    Board.I.detach();
+    await tester.runAsync(() => bleMesh.stop());
+    Wardrive.I.cancelTimersForTest();
+  });
+
+  test('21. Lite connect avoids bmask overwrite; sendAndConfirm scopes ERR, rejects CRLF/NUL, handles send throw, enforces allowlists', () async {
+    SharedPreferences.setMockInitialValues({});
+    FlutterSecureStorage.setMockInitialValues({});
+    final m = Model();
+    final s = Settings();
+    await s.load();
+    Board.I.detach();
+    final link = _FakeLineLink(label: 'fake-ble');
+    final bleMesh = LocalMesh(m, link, store: MeshStore.test(null, false));
+    await bleMesh.start();
+    App.I = App.forTest(m, s, Dashboard(m, s))..ble = bleMesh;
+    App.I.rewire();
+
+    link.emit('TLM {"v":1,"id":"A1B2C3","kind":"ouispyblue","app":"detector","wdon":0,"bvol":50,"bmask":5,"bon":1,"lon":1}');
+    await Future<void>.delayed(const Duration(milliseconds: 30));
+    expect(Board.I.hasLiteFw, isTrue);
+    expect(Board.I.buzzCatMask, 5);
+    expect(link.sent.any((c) => c.contains('buzzcat mask')), isFalse);
+
+    // Unrelated ERR must be ignored; matching OK confirms.
+    link.onSend = (cmd) {
+      if (cmd == 'buzzvol 60') {
+        link.emit('ERR othercmd nope');
+        Timer(const Duration(milliseconds: 25), () => link.emit('OK buzzvol 60'));
+      } else if (cmd == 'buzzvol 61') {
+        link.emit('ERR buzzvol bad');
+      }
+    };
+    expect((await Board.I.setBuzzVol(60)).ok, isTrue);
+    expect(Board.I.buzzVol, 60);
+    expect((await Board.I.setBuzzVol(61)).ok, isFalse);
+    expect(Board.I.buzzVol, 60);
+
+    // CR/LF/NUL injection rejected before touching wire.
+    final beforeInj = link.sent.length;
+    expect((await Board.I.sendAndConfirm('buzzvol 60\nfoo', matchOk: (_) => true)).ok, isFalse);
+    expect((await Board.I.sendAndConfirm('buzzvol 60\rfoo', matchOk: (_) => true)).ok, isFalse);
+    expect((await Board.I.sendAndConfirm('buzzvol 60\x00foo', matchOk: (_) => true)).ok, isFalse);
+    expect(link.sent.length, beforeInj);
+
+    // link.send() throwing fails cleanly without uncaught error.
+    link.throwOnSend = true;
+    final throwRes = await Board.I.setBuzzVol(62);
+    expect(throwRes.ok, isFalse);
+    link.throwOnSend = false;
+
+    // Allowlists reject unknown preset/category before touching wire.
+    final beforeAllow = link.sent.length;
+    expect((await Board.I.detSetPresetChecked('invalid_preset', true)).ok, isFalse);
+    expect((await Board.I.setBuzzCat('bogus', true)).ok, isFalse);
+    expect((await Board.I.testBoardBeep('bogus')).ok, isFalse);
+    expect(link.sent.length, beforeAllow);
+
+    await bleMesh.stop();
+    Board.I.detach();
+    Wardrive.I.cancelTimersForTest();
+  });
+
+  test('22. setBlePinConfirmed validates format, sends quietly, and redacts PIN everywhere', () async {
+    SharedPreferences.setMockInitialValues({});
+    FlutterSecureStorage.setMockInitialValues({});
+    final m = Model();
+    final s = Settings();
+    await s.load();
+    Board.I.detach();
+    final link = _FakeLineLink(label: 'fake-ble');
+    final bleMesh = LocalMesh(m, link, store: MeshStore.test(null, false));
+    await bleMesh.start();
+    App.I = App.forTest(m, s, Dashboard(m, s))..ble = bleMesh;
+    App.I.rewire();
+
+    link.onSend = (cmd) {
+      if (cmd == 'blepin 654321') link.emit('OK blepin 654321');
+      if (cmd == 'blepin -') link.emit('OK blepin -');
+    };
+
+    final bad = await Board.I.setBlePinConfirmed('012345');
+    expect(bad.ok, isFalse);
+    expect(link.sent, isEmpty);
+
+    final ok = await Board.I.setBlePinConfirmed('654321');
+    expect(ok.ok, isTrue);
+    expect(ok.reply ?? '', isNot(contains('654321')));
+    expect(bleMesh.console.ring.any((l) => l.line.contains('654321')), isFalse);
+    expect(Board.I.lines.oldestFirst.any((l) => l.line.contains('654321')), isFalse);
+    expect(Board.I.lastRxSummary, isNot(contains('654321')));
+
+    expect((await Board.I.setBlePinConfirmed('-')).ok, isTrue);
+
+    await bleMesh.stop();
+    Board.I.detach();
+    Wardrive.I.cancelTimersForTest();
+  });
+
+  test('23. offline App.link, renameDevice, Quick Silence reconcile, and OTA suppressWatchdog', () async {
+    SharedPreferences.setMockInitialValues({});
+    FlutterSecureStorage.setMockInitialValues({});
+    final m = Model();
+    final s = Settings();
+    await s.load();
+    Board.I.detach();
+    final link = _FakeLineLink(label: 'fake-ble');
+    final bleMesh = LocalMesh(m, link, store: MeshStore.test(null, false));
+    App.I = App.forTest(m, s, Dashboard(m, s))..ble = bleMesh;
+    App.I.rewire();
+
+    // Offline App.link must fall back to LocalMesh (phone store), never stopped Dashboard.
+    expect(App.I.link, isA<LocalMesh>());
+
+    // Offline renameDevice saves locally without failing.
+    final offRen = await renameDevice('AA:BB:CC:DD:EE:11', 'Test Unit');
+    expect(offRen.ok, isTrue);
+    expect(m.aliasOf('AA:BB:CC:DD:EE:11'), 'Test Unit');
+
+    // Offline setQuickSilence(true) records pendingBoardSilence without guessing ledOn.
+    await setQuickSilence(true);
+    expect(s.quickSilence, isTrue);
+    expect(s.pendingBoardSilence, isTrue);
+    expect(Board.I.ledOn, isNull);
+
+    // Connect, wire board-state sync, emit TLM (bon:1, lon:0) -> must send audio 0 0 and clear pending.
+    Board.I.onBoardStateSync = syncBoardStateForTest;
+    link.onSend = (cmd) {
+      if (cmd == 'audio 0 0') link.emit('OK audio buzzer=0 led=0');
+      if (cmd == 'alias AA:BB:CC:DD:EE:11 Unit Two') {
+        link.emit('ALIAS {"mac":"AA:BB:CC:DD:EE:11","name":"Unit Two"}');
+      }
+      if (cmd == 'fwabort') link.emit('OK');
+    };
+    await bleMesh.start();
+    link.emit('TLM {"v":1,"id":"A1B2C3","kind":"ouispyblue","app":"detector","wdon":0,"bvol":45,"bmask":127,"bon":1,"lon":0}');
+    await Future<void>.delayed(const Duration(milliseconds: 60));
+    expect(link.sent, contains('audio 0 0'));
+    expect(s.pendingBoardSilence, isNull);
+    expect(Board.I.buzzerOn, isFalse);
+    expect(Board.I.ledOn, isFalse);
+
+    // Online unified renameDevice confirms ALIAS JSON from board.
+    final onRen = await renameDevice('AA:BB:CC:DD:EE:11', 'Unit Two');
+    expect(onRen.ok, isTrue);
+    expect(link.sent, contains('alias AA:BB:CC:DD:EE:11 Unit Two'));
+
+    // OTA staging toggles link.suppressWatchdog.
+    final stageFuture = bleMesh.nodeCmd(bleMesh.selfId, 'fw_stage', {
+      'image': List<int>.filled(64, 7),
+    });
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    expect(link.suppressWatchdog, isTrue);
+    await bleMesh.fwAbort();
+    await stageFuture;
+    expect(link.suppressWatchdog, isFalse);
+
+    Board.I.onBoardStateSync = null;
+    await bleMesh.stop();
+    Board.I.detach();
+    Wardrive.I.cancelTimersForTest();
+  });
+
+  testWidgets('24. secondary views render cleanly at phone width with offline/redaction invariants', (tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    SharedPreferences.setMockInitialValues({});
+    FlutterSecureStorage.setMockInitialValues({});
+    final m = Model();
+    final s = Settings();
+    await s.load();
+    Board.I.detach();
+    final (link, bleMesh) = (await tester.runAsync(() async {
+      final l = _FakeLineLink(label: 'fake-ble');
+      return (l, LocalMesh(m, l, store: MeshStore.test(null, false)));
+    }))!;
+    App.I = App.forTest(m, s, Dashboard(m, s))..ble = bleMesh;
+    applyReconTheme(reconThemeIndex(s.theme));
+    App.I.rewire();
+
+    // LiteDeviceView (offline)
+    await tester.pumpWidget(const OuiSpyApp(home: LiteDeviceView(mac: 'AA:BB:CC:DD:EE:01')));
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(tester.takeException(), isNull);
+
+    // LiteSignaturesView (offline)
+    await tester.pumpWidget(const OuiSpyApp(home: LiteSignaturesView(nodeId: 'A1B2C3')));
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(tester.takeException(), isNull);
+
+    // ConsoleView (offline): disabled input, Lite verbs.
+    await tester.pumpWidget(const OuiSpyApp(home: ConsoleView()));
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(find.text('Board offline'), findsWidgets);
+    expect(find.text('status'), findsOneWidget);
+    expect(find.text('buzzvol'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+
+    // FollowSettings: no Fixed nodes / Back porch.
+    await tester.pumpWidget(const OuiSpyApp(home: Scaffold(body: FollowSettings())));
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(find.textContaining('Fixed nodes'), findsNothing);
+    expect(find.textContaining('Back porch'), findsNothing);
+    expect(tester.takeException(), isNull);
+
+    // PairingPinSettings (offline): obscured field, Board offline.
+    await tester.pumpWidget(const OuiSpyApp(home: Scaffold(body: PairingPinSettings())));
+    await tester.pump(const Duration(milliseconds: 50));
+    final pinField = tester.widget<TextField>(find.byKey(const ValueKey('pairing-pin-field')));
+    expect(pinField.obscureText, isTrue);
+    expect(pinField.enabled, isFalse);
+    expect(find.text('Board offline'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+
+    // SavedMapsView: no SD card copy.
+    await tester.pumpWidget(const OuiSpyApp(home: SavedMapsView()));
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(find.textContaining('SD card'), findsNothing);
+    expect(tester.takeException(), isNull);
+
+    // DoctorView (offline).
+    await tester.pumpWidget(const OuiSpyApp(home: DoctorView()));
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(tester.takeException(), isNull);
+
+    // Online checks: ConsoleView redacted filter, PairingPinSettings default 123456 warning, LiteSignaturesView online.
+    await tester.runAsync(() => bleMesh.start());
+    App.I.rewire();
+    expect(Board.I.attached, isTrue);
+    await tester.runAsync(() async {
+      link.emit('TLM {"v":1,"id":"A1B2C3","kind":"ouispyblue","app":"detector","wdon":0,"bvol":45,"bmask":127,"bon":1,"lon":1}');
+      link.emit('OK blepin 654321');
+      link.emit('OK blepin 123456 default');
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+    });
+    await tester.pump(const Duration(milliseconds: 150));
+
+    await tester.pumpWidget(const OuiSpyApp(home: ConsoleView()));
+    await tester.pump(const Duration(milliseconds: 50));
+    final filterFields = find.byType(TextField);
+    await tester.enterText(filterFields.first, '654321');
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(find.text('No line matches'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+
+    await tester.pumpWidget(const OuiSpyApp(home: Scaffold(body: PairingPinSettings())));
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(find.textContaining('123456'), findsWidgets);
+    expect(tester.takeException(), isNull);
+
+    await tester.pumpWidget(const OuiSpyApp(home: LiteSignaturesView(nodeId: 'A1B2C3')));
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(tester.takeException(), isNull);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump(const Duration(milliseconds: 150));
+    Board.I.detach();
+    await tester.runAsync(() => bleMesh.stop());
+    Wardrive.I.cancelTimersForTest();
+  });
 }
 
 class _FakeLineLink implements LineLink {
   _FakeLineLink({this.label = 'fake-usb'});
   final String label;
   final sent = <String>[];
+  bool throwOnSend = false;
   void Function(String cmd)? onSend;
   final _lines = StreamController<String>.broadcast();
   final _state = StreamController<bool>.broadcast();
   bool _open = false;
+  bool _suppressWatchdog = false;
 
   @override
   String get name => label;
   @override
   bool get open => _open;
+  @override
+  bool get suppressWatchdog => _suppressWatchdog;
+  @override
+  set suppressWatchdog(bool v) => _suppressWatchdog = v;
   @override
   Stream<String> get lines => _lines.stream;
   @override
@@ -790,12 +1148,13 @@ class _FakeLineLink implements LineLink {
   Future<void> stop() async {
     _open = false;
     if (!_state.isClosed) _state.add(false);
-    await _lines.close();
-    await _state.close();
+    if (!_lines.isClosed) unawaited(_lines.close());
+    if (!_state.isClosed) unawaited(_state.close());
   }
 
   @override
   Future<void> send(String line) async {
+    if (throwOnSend) throw StateError('simulated write failure');
     sent.add(line);
     onSend?.call(line);
   }

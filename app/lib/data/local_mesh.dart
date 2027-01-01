@@ -224,6 +224,52 @@ class _Job {
   _Step timeout() => const _Step.fail(noAnswer);
 }
 
+class _ConfirmJob extends _Job {
+  _ConfirmJob(
+    String cmd, {
+    required this.matchOk,
+    this.matchErr,
+    this.waitOverride = const Duration(milliseconds: 2500),
+    this.suppressEcho = false,
+  }) : cmdVerb = cmd.trim().split(RegExp(r'\s+')).first.toLowerCase(),
+       super([cmd], 'OK', cmd.trim().split(RegExp(r'\s+')).first, silent: true);
+
+  final bool Function(String line) matchOk;
+  final bool Function(String line)? matchErr;
+  final Duration waitOverride;
+  final bool suppressEcho;
+  final String cmdVerb;
+
+  @override
+  Duration get wait => waitOverride;
+
+  @override
+  bool get quiet => true;
+
+  @override
+  _Step? reply(String l) {
+    final trimmed = l.trim();
+    if (trimmed.isEmpty) return null;
+    if (matchOk(trimmed)) return _Step.done({'ok': true, 'reply': trimmed});
+    final isErr = matchErr != null ? matchErr!(trimmed) : _matchesVerbErr(trimmed);
+    if (isErr) {
+      final msg = trimmed.replaceFirst(RegExp(r'^ERR\s+'), '').trim();
+      return _Step.fail(msg.isEmpty ? 'Board rejected command' : msg);
+    }
+    return null;
+  }
+
+  bool _matchesVerbErr(String l) {
+    if (!l.startsWith('ERR')) return false;
+    final m = RegExp(r'^ERR\s+(\w+)(?::|\s|$)').firstMatch(l);
+    final errVerb = m?.group(1)?.toLowerCase();
+    if (errVerb == null || errVerb == 'usage' || errVerb == 'unknown' || errVerb == cmdVerb) {
+      return true;
+    }
+    return false;
+  }
+}
+
 /// What a node's refusal of a filter command means (its ACK's status 1): the firmware takes
 /// filters only into a running Detector (MESH.md: "In any other mode these commands are refused");
 /// a Detector whose scan would not stop for it, or a list it cannot read, refuses too.
@@ -611,7 +657,8 @@ class LocalMesh implements Backend {
   int _detId = 0;
   final _q = <_Job>[];
   _Job? _job;
-  DateTime _jobSent = DateTime(0);
+  final _jobWatch = Stopwatch();
+  Duration _jobBackoff = Duration.zero;
   Timer? _jobTimer; // the line in flight's timeout, to the moment
   final _ota = StreamController<Map<String, dynamic>>.broadcast();
   final _c5ota = StreamController<Map<String, dynamic>>.broadcast();
@@ -718,6 +765,8 @@ class LocalMesh implements Backend {
     final waiting = [?_job, ..._q];
     _job = null;
     _q.clear();
+    _jobWatch.stop();
+    link.suppressWatchdog = false;
     mcp.reset('disconnected');
     for (final j in waiting) {
       if (!j.done.isCompleted) j.done.complete((r: null, err: 'disconnected'));
@@ -744,16 +793,57 @@ class LocalMesh implements Backend {
   @override
   Future<bool> sendLine(String line) async {
     if (!link.open) return false;
-    console.add(line, src: 'phone');
-    await link.send(line);
-    return true;
+    try {
+      assertSingleLineCmd(line);
+      console.add(line, src: 'phone');
+      await link.send(line);
+      return true;
+    } catch (_) {
+      return false;
+    }
   }
 
-  /// A line that is not echoed into the console: the phone's GPS fix, once a second.
+  /// A line that is not echoed into the console: the phone's GPS fix or secret commands (blepin).
   Future<bool> sendQuiet(String line) async {
     if (!link.open) return false;
-    await link.send(line);
-    return true;
+    try {
+      assertSingleLineCmd(line);
+      await link.send(line);
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Sends a single command through the shared FIFO wire queue and waits for an explicit
+  /// reply matching [matchOk] (or verb-scoped [matchErr]).
+  Future<({String? reply, String? err})> runConfirm(
+    String cmd, {
+    required bool Function(String line) matchOk,
+    bool Function(String line)? matchErr,
+    Duration timeout = const Duration(milliseconds: 2500),
+    bool quiet = false,
+  }) async {
+    if (!link.open) return (reply: null, err: 'Board is offline');
+    if (staging) return (reply: null, err: 'Firmware update in progress');
+    try {
+      assertSingleLineCmd(cmd);
+    } catch (_) {
+      return (reply: null, err: 'Invalid command characters');
+    }
+    final j = _ConfirmJob(
+      cmd,
+      matchOk: matchOk,
+      matchErr: matchErr,
+      waitOverride: timeout,
+      suppressEcho: quiet,
+    );
+    _q.add(j);
+    _pump();
+    final res = await j.done.future;
+    if (res.err != null) return (reply: null, err: res.err);
+    final rep = res.r?['reply'];
+    return (reply: rep is String ? rep : '', err: null);
   }
 
   /// Back in front after a while away: the time away is not silence (a frozen app hears
@@ -790,6 +880,7 @@ class LocalMesh implements Backend {
         l.startsWith('RFL ') ||
         l.startsWith('WIPE ') ||
         l.startsWith('OTA ') ||
+        l.startsWith('ALIAS ') ||
         l.startsWith('C5 {')) {
       _reply(l);
     }
@@ -2234,6 +2325,7 @@ class LocalMesh implements Backend {
       return true;
     });
     if (_job is _FwStageJob || _job is _FwSendJob) _settle(null, 'aborted');
+    link.suppressWatchdog = staging;
     return nodeCmd(selfId, 'fw_abort');
   }
 
@@ -2241,25 +2333,35 @@ class LocalMesh implements Backend {
   bool get staging => _job is _FwStageJob || _q.any((j) => j is _FwStageJob);
 
   void _pump() {
+    link.suppressWatchdog = staging;
     final j = _job;
     if (j != null) {
-      if (timeNow().difference(_jobSent) < j.wait) return;
+      if (_jobWatch.elapsed + _jobBackoff < j.wait) return;
       _apply(j.timeout());
       return;
     }
     if (_q.isEmpty) return;
     final n = _job = _q.removeAt(0);
+    link.suppressWatchdog = staging;
     _send(n.first());
   }
 
   void _send(String line) {
     final j = _job!;
     j.sent = line;
-    _jobSent = timeNow();
+    _jobBackoff = Duration.zero;
+    _jobWatch..reset()..start();
     // its timeout to the moment (the clock's tick is a second), a little after it is due
     _jobTimer?.cancel();
     _jobTimer = Timer(j.wait + const Duration(milliseconds: 5), _pump);
-    link.send(line);
+    if (j is _ConfirmJob && !j.suppressEcho) {
+      console.add(line, src: 'phone');
+    }
+    unawaited(
+      Future<void>.sync(() => link.send(line)).catchError((_) {
+        if (identical(_job, j)) _settle(null, 'Could not send command to board');
+      }),
+    );
   }
 
   void _reply(String l) {
@@ -2273,7 +2375,8 @@ class LocalMesh implements Backend {
     if (st.later) {
       // the same line in a moment (the job keeps the console meanwhile): its wait runs from then
       final j = _job, line = st.line!;
-      _jobSent = timeNow().add(notNowGap);
+      _jobBackoff = -notNowGap;
+      _jobWatch..reset()..start();
       _jobTimer?.cancel();
       _jobTimer = Timer(notNowGap, () {
         if (identical(_job, j)) _send(line);
@@ -2283,7 +2386,8 @@ class LocalMesh implements Backend {
     if (st.line != null) return _send(st.line!);
     if (st.waiting) {
       // waits on from now, for as long as the job now waits
-      _jobSent = timeNow();
+      _jobBackoff = Duration.zero;
+      _jobWatch..reset()..start();
       _jobTimer?.cancel();
       _jobTimer = Timer(_job!.wait + const Duration(milliseconds: 5), _pump);
       return;
@@ -2296,6 +2400,8 @@ class LocalMesh implements Backend {
     if (j == null) return;
     _job = null;
     _jobTimer?.cancel();
+    _jobWatch.stop();
+    link.suppressWatchdog = staging;
     if (err != null && !j.quiet) m.toast('${j.label}: $err');
     if (r != null && !j.quiet) m.toast('${j.label} sent');
     j.done.complete((r: r, err: err));
@@ -2640,6 +2746,10 @@ class _PhoneLink implements LineLink {
   Stream<String> get lines => const Stream.empty();
   @override
   Stream<bool> get state => const Stream.empty();
+  @override
+  bool get suppressWatchdog => false;
+  @override
+  set suppressWatchdog(bool v) {}
   @override
   Future<bool> start() async => false;
   @override

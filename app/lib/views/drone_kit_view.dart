@@ -11,7 +11,7 @@ import '../data/store.dart';
 import '../main.dart';
 import '../theme.dart';
 import 'common.dart';
-import 'device_detail.dart';
+import 'lite_device_view.dart';
 import 'drones_view.dart';
 
 IconData kitRoleIcon(KitRole r) => switch (r.id) {
@@ -83,7 +83,7 @@ KitSign? kitSignOf(String mac) {
 
 /// Opens a device's own page (its detections and signals), even an address a drone sends from.
 void openDevicePage(BuildContext context, String mac) =>
-    Navigator.of(context).push(MaterialPageRoute(builder: (_) => DeviceDetail(mac: mac.toUpperCase())));
+    Navigator.of(context).push(MaterialPageRoute(builder: (_) => LiteDeviceView(mac: mac.toUpperCase())));
 
 void _changed() => App.I.m.changed();
 

@@ -1,11 +1,10 @@
-// CONSOLE: the backend's console (USB: the node's own serial; the dashboard: its serial
-// console) with the live lines after it, colored by kind like the dashboard (app.js
-// CON_KINDS), and a line to send. Secrets (fleet keys, passwords) never show.
+// Raw console bound directly to the connected OUI-SPY board (never stopped Dashboard).
 import 'dart:async';
 
 import 'package:flutter/material.dart';
 
 import '../data/backend.dart';
+import '../data/blue_modes.dart';
 import '../data/steady.dart';
 import '../main.dart';
 import '../theme.dart';
@@ -36,24 +35,7 @@ Color consoleColor(ConsoleLine l) {
   return C.soft;
 }
 
-final _secretArgs = RegExp(r'^(\s*(?:r?meshkey|r?setkey|key)\s+)(\S+)(.*)$', caseSensitive: false);
-final _secretKv = RegExp(r'''((?:pass(?:word)?|pwd|\bpw|psk|meshkey|apikey|token|secret)"?\s*[=:]\s*"?)([^\s",}]+)''', caseSensitive: false);
-
-final _secretPin = RegExp(r'\bblepin\s+\d{6}\b', caseSensitive: false);
-
-/// The line with fleet-key arguments, the pairing PIN and password= / key: values masked.
-String redact(String s) {
-  s = s.replaceAll(_secretPin, 'blepin ****');
-  final a = _secretArgs.firstMatch(s);
-  if (a != null) {
-    // `rmeshkey <id> <key>`: the last word is the key
-    final words = '${a.group(2)}${a.group(3)}'.trim().split(RegExp(r'\s+'));
-    s = '${a.group(1)}${words.length > 1 ? '${words.sublist(0, words.length - 1).join(' ')} ' : ''}****';
-  }
-  return s.replaceAllMapped(_secretKv, (m) => '${m.group(1)}****');
-}
-
-const _verbs = ['status', 'filters', 'rstatus all', 'ident 10', 'fwstatus'];
+const _verbs = ['status', 'tlm', 'diag', 'det', 'blescan', 'buzzvol'];
 
 class ConsoleView extends StatefulWidget {
   const ConsoleView({super.key});
@@ -81,17 +63,31 @@ class _ConsoleViewState extends State<ConsoleView> {
       final atEnd = p.pixels >= p.maxScrollExtent - 30;
       if (atEnd != stick) setState(() => stick = atEnd);
     });
+    App.I.m.addListener(_onModelChange);
+    Board.I.addListener(_onModelChange);
     _bind();
   }
 
-  /// The backend can switch (USB plugged in / out): follow App.I.link.
+  void _onModelChange() {
+    if (!mounted) return;
+    _bind();
+  }
+
+  /// Bind exclusively to App.I.board (never Dashboard).
   void _bind() {
-    final b = App.I.link;
+    final b = App.I.board;
     if (identical(b, _bound)) return;
     _sub?.cancel();
+    _sub = null;
     _bound = b;
+    if (b == null) {
+      _lines = [];
+      _held.clear();
+      return;
+    }
     _lines = b.console.ring.where((l) => l.ts > _clearedAt).toList();
     _sub = b.console.stream.listen((l) {
+      if (!mounted) return;
       if (paused) {
         _held.add(l);
         if (_held.length > 600) _held.removeRange(0, _held.length - 600);
@@ -114,6 +110,8 @@ class _ConsoleViewState extends State<ConsoleView> {
 
   @override
   void dispose() {
+    App.I.m.removeListener(_onModelChange);
+    Board.I.removeListener(_onModelChange);
     _sub?.cancel();
     _scroll.dispose();
     _send.dispose();
@@ -122,27 +120,41 @@ class _ConsoleViewState extends State<ConsoleView> {
   }
 
   Future<void> _sendLine([String? v]) async {
-    final line = (v ?? _send.text).trim();
+    final b = App.I.board;
+    if (b == null || !b.connected) {
+      App.I.m.toast('Board offline');
+      return;
+    }
+    final raw = v ?? _send.text;
+    if (raw.contains('\n') || raw.contains('\r') || raw.contains('\x00')) {
+      App.I.m.toast('Single-line commands only');
+      return;
+    }
+    final line = raw.trim();
     if (line.isEmpty) return;
-    final ok = await App.I.link.sendLine(line);
+    final ok = await b.sendLine(line);
     if (!mounted) return;
     if (ok) {
       if (v == null) _send.clear();
       setState(() => stick = true);
       _toEnd();
     } else {
-      App.I.m.toast('nothing is listening on the console');
+      App.I.m.toast('Could not send command to board');
     }
   }
 
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
-      listenable: App.I.m,
+      listenable: Listenable.merge([App.I.m, Board.I]),
       builder: (context, _) {
-        _bind();
+        final online = App.I.board?.connected ?? false;
         final q = _filter.text.trim().toLowerCase();
-        final shown = q.isEmpty ? _lines : _lines.where((l) => l.line.toLowerCase().contains(q)).toList();
+        // Filter against redacted text so masked secrets cannot be probed character by character.
+        final shown = q.isEmpty
+            ? _lines
+            : _lines.where((l) => redactConsoleLine(l.line).toLowerCase().contains(q)).toList();
+
         final filter = TextField(
           controller: _filter,
           style: T.code.copyWith(color: C.text),
@@ -168,9 +180,20 @@ class _ConsoleViewState extends State<ConsoleView> {
           child: Stack(
             children: [
               if (shown.isEmpty)
-                Empty(q.isEmpty ? 'No lines yet' : 'No line matches', body: q.isEmpty ? 'Console lines show here as the node prints them.' : null, icon: Ph.pulse)
+                Empty(
+                  !online ? 'Board offline' : (q.isEmpty ? 'No lines yet' : 'No line matches'),
+                  body: !online
+                      ? 'Connect your OUI-SPY over Bluetooth or USB to view console output.'
+                      : (q.isEmpty ? 'Console lines show here as the board prints them.' : null),
+                  icon: !online ? Ph.plugs : Ph.pulse,
+                )
               else
-                ListView.builder(controller: _scroll, padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8), itemCount: shown.length, itemBuilder: (_, i) => _row(shown[i])),
+                ListView.builder(
+                  controller: _scroll,
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                  itemCount: shown.length,
+                  itemBuilder: (_, i) => _row(shown[i]),
+                ),
               if (paused || !stick)
                 Positioned(
                   right: 8,
@@ -200,7 +223,10 @@ class _ConsoleViewState extends State<ConsoleView> {
         );
         final ready = ChipRow(
           padding: const EdgeInsets.fromLTRB(16, 4, 16, 4),
-          children: [for (final v in _verbs) Chip2(v, onTap: () => _sendLine(v))],
+          children: [
+            for (final v in _verbs)
+              Chip2(v, off: !online, onTap: online ? () => unawaited(_sendLine(v)) : null),
+          ],
         );
         final send = SafeArea(
           top: false,
@@ -211,24 +237,27 @@ class _ConsoleViewState extends State<ConsoleView> {
                 Expanded(
                   child: TextField(
                     controller: _send,
+                    enabled: online,
                     style: T.code.copyWith(color: C.text, fontSize: 13),
                     autocorrect: false,
                     enableSuggestions: false,
                     textInputAction: TextInputAction.send,
-                    onSubmitted: (_) => _sendLine(),
-                    decoration: InputDecoration(hintText: 'Send a line to ${App.I.link.label}'),
+                    onSubmitted: online ? (_) => unawaited(_sendLine()) : null,
+                    decoration: InputDecoration(
+                      hintText: online ? 'Send command to OUI-SPY' : 'Board offline',
+                    ),
                   ),
                 ),
                 IconButton(
-                  icon: Icon(Ph.paperPlaneRight, color: C.accent),
-                  onPressed: _sendLine,
+                  icon: Icon(Ph.paperPlaneRight, color: online ? C.accent : C.muted),
+                  onPressed: online ? () => unawaited(_sendLine()) : null,
                 ),
               ],
             ),
           ),
         );
         return ReconPage(
-          title: 'CONSOLE',
+          title: 'Console',
           actions: [
             IconButton(
               tooltip: paused ? 'Resume' : 'Pause',
@@ -251,26 +280,14 @@ class _ConsoleViewState extends State<ConsoleView> {
               }),
             ),
           ],
-
-          // a car's low, wide screen: the filter and the ready lines beside what the board says
-          body: CarSplit.ofPage(context)
-              ? CarSplit(
-                  side: [filter, ready],
-                  child: Column(
-                    children: [
-                      Expanded(child: says),
-                      CarFoot(child: send),
-                    ],
-                  ),
-                )
-              : Column(
-                  children: [
-                    Padding(padding: const EdgeInsets.fromLTRB(16, 6, 16, 4), child: filter),
-                    Expanded(child: says),
-                    ready,
-                    send,
-                  ],
-                ),
+          body: Column(
+            children: [
+              Padding(padding: const EdgeInsets.fromLTRB(16, 6, 16, 4), child: filter),
+              Expanded(child: says),
+              ready,
+              send,
+            ],
+          ),
         );
       },
     );
@@ -286,7 +303,7 @@ class _ConsoleViewState extends State<ConsoleView> {
             style: const TextStyle(color: C.faint),
           ),
           TextSpan(
-            text: redact(l.line),
+            text: redactConsoleLine(l.line),
             style: TextStyle(color: consoleColor(l)),
           ),
         ],

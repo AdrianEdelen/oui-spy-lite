@@ -22,7 +22,9 @@ import 'model.dart' show deviceOfKind;
 import 'recon_ctl.dart';
 import 'sdr.dart' show SdrSession;
 import 'settings.dart' show Settings;
+import 'signatures.dart' show unifiedPresetIds;
 import 'steady.dart';
+import 'usb_link.dart' show assertSingleLineCmd;
 import 'wardrive.dart' show Wardrive, WdMode;
 
 export 'fox_probe.dart';
@@ -166,13 +168,8 @@ class Ring<T> {
   void clear() => _l.clear();
 }
 
-final _pwRe = RegExp(r'\b(pass(?:word|wd)?|pwd|psk|appass|ap_pass)\b(\s*[:=]\s*)(.*)$', caseSensitive: false);
-
-final _pinRe = RegExp(r'\bblepin \d{6}\b');
-
-/// Anything printed after "password" / "pass" is cut, so an AP password never lands in the app;
-/// the board's pairing PIN too.
-String redact(String l) => l.replaceFirstMapped(_pwRe, (m) => '${m[1]}${m[2]}***').replaceAll(_pinRe, 'blepin ***');
+/// Delegates to [redactConsoleLine] so console ring, live tail, and board replies share one redactor.
+String redact(String l) => redactConsoleLine(l);
 
 // ---------------------------------------------------------------- per-mode records
 
@@ -517,7 +514,7 @@ final _okBlue = RegExp(r'^OK blue ([\w-]+|-)');
 final _okMesh = RegExp(r'^OK mesh (on|off|\d) (\w+) ch(\d+)');
 final _okBuzzVol = RegExp(r'^OK buzzvol (\d+)');
 final _okBuzzCat = RegExp(r'^OK buzzcat mask=(0x[0-9a-fA-F]+)');
-final _okAudio = RegExp(r'^OK audio buzzer=(\d) led=(\d)');
+final _okAudio = RegExp(r'^OK audio (?:buzzer=)?(\d) (?:led=)?(\d)');
 final _okBleScan = RegExp(r'^OK blescan (\d+)\s*%');
 const _axeTypes = {'BLE_CID', 'BLE_SVC', 'BLE_MAC', 'WIFI_PROBE', 'WIFI_BEACON'};
 
@@ -561,6 +558,27 @@ class Board extends ChangeNotifier {
   /// Called once per connection when Lite firmware is first detected.
   void Function()? onLiteFwReady;
 
+  /// Called after TLM or RST updates authoritative board state.
+  void Function()? onBoardStateSync;
+
+  final _busyOps = <String>{};
+  bool isBusy(String key) => _busyOps.contains(key);
+  bool get anyBusy => _busyOps.isNotEmpty;
+
+  Future<T> runOp<T>(String key, Future<T> Function() fn) async {
+    if (_busyOps.contains(key)) {
+      throw StateError('Operation $key already in progress');
+    }
+    _busyOps.add(key);
+    _changed(now: true);
+    try {
+      return await fn();
+    } finally {
+      _busyOps.remove(key);
+      _changed(now: true);
+    }
+  }
+
   Backend? _b;
   StreamSubscription<ConsoleLine>? _sub;
   StreamSubscription<bool>? _linkSub;
@@ -592,9 +610,10 @@ class Board extends ChangeNotifier {
   bool? buzzerOn;
   bool? ledOn;
   int? bleScanPct;
-  bool buzzCatOn(int bit) => buzzCatMask == null ? true : ((buzzCatMask! >> bit) & 1) != 0;
+  bool? buzzCatState(int bit) => buzzCatMask == null ? null : ((buzzCatMask! >> bit) & 1) != 0;
+  bool buzzCatOn(int bit) => buzzCatState(bit) ?? true;
   bool buzzCatNameOn(String cat) => buzzCatOn(catBits[cat] ?? 0);
-  bool get isTracking => attached && modeId == 'detector' && (ctl.wdOn ?? true);
+  bool get isTracking => attached && modeId == 'detector' && ctl.wdOn == true;
   // its mesh
   bool? meshOn;
   String meshRole = '', meshRate = '', meshState = '';
@@ -712,12 +731,6 @@ class Board extends ChangeNotifier {
     // C5's screens would come back for a moment on every relink of an OUI SPY, C5Gate)
     _b = b;
     reset();
-    // catch up on what was printed before we listened only if the link is actually open
-    if (b.connected) {
-      for (final c in b.console.ring.toList()) {
-        _take(c);
-      }
-    }
     _sub = b.console.stream.listen(_take);
     if (b is LocalMesh) {
       _linkSub = b.link.state.listen((up) {
@@ -777,58 +790,112 @@ class Board extends ChangeNotifier {
   }
 
   /// Send [cmd] and wait for an explicit `OK`/`ERR` confirmation from the board.
+  /// When attached to a [LocalMesh], routes through its FIFO wire queue so concurrent
+  /// commands never interleave replies or overwrite shared state.
   Future<BoardCmdResult> sendAndConfirm(
     String cmd, {
     required bool Function(String line) matchOk,
     bool Function(String line)? matchErr,
     Duration timeout = const Duration(milliseconds: 2500),
+    bool quiet = false,
+    bool redactReply = false,
+    int maxRetries = 0,
+    bool Function(String err)? retryIf,
+    Duration retryDelay = const Duration(milliseconds: 350),
   }) async {
+    try {
+      assertSingleLineCmd(cmd);
+    } catch (_) {
+      return const BoardCmdResult.fail('Invalid command characters');
+    }
     final b = _b;
     if (b == null || !b.connected) {
       return const BoardCmdResult.fail('Board is offline');
     }
-    final completer = Completer<BoardCmdResult>();
-    StreamSubscription<ConsoleLine>? sub;
-    StreamSubscription<bool>? dropSub;
-    Timer? timer;
 
-    void finish(BoardCmdResult res) {
-      if (completer.isCompleted) return;
-      timer?.cancel();
-      sub?.cancel();
-      dropSub?.cancel();
-      completer.complete(res);
+    BoardCmdResult wrap(BoardCmdResult r) {
+      if (!redactReply) return r;
+      final rep = r.reply == null ? null : redactConsoleLine(r.reply!);
+      if (r.ok) return BoardCmdResult.ok(rep);
+      final err = r.error == null ? null : redactConsoleLine(r.error!);
+      return BoardCmdResult.fail(err, reply: rep);
     }
 
-    // Subscribe before sending so fast or synchronous replies are never missed.
-    sub = b.console.stream.listen((cl) {
-      if (cl.src == 'phone') return;
-      final trimmed = cl.line.trim();
-      if (trimmed.isEmpty) return;
-      if (matchOk(trimmed)) {
-        finish(BoardCmdResult.ok(trimmed));
-        return;
+    Future<BoardCmdResult> once() async {
+      final cur = _b;
+      if (cur == null || !cur.connected) {
+        return const BoardCmdResult.fail('Board is offline');
       }
-      final isErr = matchErr?.call(trimmed) ?? trimmed.startsWith('ERR ');
-      if (isErr) {
-        final msg = trimmed.replaceFirst(RegExp(r'^ERR\s+'), '').trim();
-        finish(BoardCmdResult.fail(msg.isEmpty ? 'Board rejected command' : msg, reply: trimmed));
+      if (cur is LocalMesh) {
+        final res = await cur.runConfirm(
+          cmd,
+          matchOk: matchOk,
+          matchErr: matchErr,
+          timeout: timeout,
+          quiet: quiet,
+        );
+        if (res.err != null) return BoardCmdResult.fail(res.err);
+        return BoardCmdResult.ok(res.reply ?? '');
       }
-    });
-    if (b is LocalMesh) {
-      dropSub = b.link.state.where((up) => !up).listen((_) {
-        finish(const BoardCmdResult.fail('Board disconnected'));
+
+      final completer = Completer<BoardCmdResult>();
+      StreamSubscription<ConsoleLine>? sub;
+      Timer? timer;
+
+      void finish(BoardCmdResult res) {
+        if (completer.isCompleted) return;
+        timer?.cancel();
+        sub?.cancel();
+        completer.complete(res);
+      }
+
+      final cmdVerb = cmd.trimLeft().split(RegExp(r'\s+')).first.toLowerCase();
+      sub = cur.console.stream.listen((cl) {
+        if (cl.src == 'phone') return;
+        final trimmed = cl.line.trim();
+        if (trimmed.isEmpty) return;
+        if (matchOk(trimmed)) {
+          finish(BoardCmdResult.ok(trimmed));
+          return;
+        }
+        bool isErr;
+        if (matchErr != null) {
+          isErr = matchErr(trimmed);
+        } else if (trimmed.startsWith('ERR')) {
+          final m = RegExp(r'^ERR\s+(\w+)(?::|\s|$)').firstMatch(trimmed);
+          final errVerb = m?.group(1)?.toLowerCase();
+          isErr = errVerb == null || errVerb == 'usage' || errVerb == 'unknown' || errVerb == cmdVerb;
+        } else {
+          isErr = false;
+        }
+        if (isErr) {
+          final msg = trimmed.replaceFirst(RegExp(r'^ERR\s+'), '').trim();
+          finish(BoardCmdResult.fail(msg.isEmpty ? 'Board rejected command' : msg, reply: trimmed));
+        }
       });
-    }
-    timer = Timer(timeout, () {
-      finish(const BoardCmdResult.fail('No confirmation from board'));
-    });
+      timer = Timer(timeout, () {
+        finish(const BoardCmdResult.fail('No confirmation from board'));
+      });
 
-    final sent = await send(cmd);
-    if (!sent) {
-      finish(const BoardCmdResult.fail('Could not send command to board'));
+      final sent = quiet ? await sendQuiet(cmd) : await send(cmd);
+      if (!sent) {
+        finish(const BoardCmdResult.fail('Could not send command to board'));
+      }
+      return completer.future;
     }
-    return completer.future;
+
+    BoardCmdResult last = const BoardCmdResult.fail('No confirmation from board');
+    for (var attempt = 0; attempt <= maxRetries; attempt++) {
+      last = wrap(await once());
+      if (last.ok) return last;
+      final err = last.error ?? '';
+      if (attempt < maxRetries && retryIf != null && retryIf(err)) {
+        await Future<void>.delayed(retryDelay);
+        continue;
+      }
+      break;
+    }
+    return last;
   }
 
   /// Set the hardware buzzer and LED switches on the board (confirmed by `OK audio`).
@@ -843,8 +910,14 @@ class Board extends ChangeNotifier {
       matchOk: _okAudio.hasMatch,
       timeout: timeout,
     );
-    if (res.ok && (buzzerOn != buzzer || ledOn != led)) {
-      return BoardCmdResult.fail('Board replied ${res.reply}', reply: res.reply);
+    if (res.ok) {
+      final m = _okAudio.firstMatch(res.reply ?? '');
+      if (m == null || (m[1] == '1') != buzzer || (m[2] == '1') != led) {
+        return BoardCmdResult.fail('Board replied ${res.reply}', reply: res.reply);
+      }
+      buzzerOn = buzzer;
+      ledOn = led;
+      _changed(now: true);
     }
     return res;
   }
@@ -857,11 +930,20 @@ class Board extends ChangeNotifier {
     if (!attached) return const BoardCmdResult.fail('Board is offline');
     if (!hasLiteFw) return const BoardCmdResult.fail('Requires OUI-SPY Lite firmware');
     final clean = mask & 0x7f;
-    return sendAndConfirm(
+    final res = await sendAndConfirm(
       'buzzcat mask 0x${clean.toRadixString(16).padLeft(2, '0')}',
       matchOk: _okBuzzCat.hasMatch,
       timeout: timeout,
     );
+    if (res.ok) {
+      final m = _okBuzzCat.firstMatch(res.reply ?? '');
+      if (m != null) {
+        buzzCatMask = int.tryParse(m[1]!.substring(2), radix: 16);
+        _markLiteFw();
+        _changed(now: true);
+      }
+    }
+    return res;
   }
 
   /// Set the OUI-SPY Lite hardware buzzer volume (0..100). If [pip], plays a short preview tick.
@@ -873,11 +955,20 @@ class Board extends ChangeNotifier {
     if (!attached) return const BoardCmdResult.fail('Board is offline');
     if (!hasLiteFw) return const BoardCmdResult.fail('Requires OUI-SPY Lite firmware');
     final v = pct.clamp(0, 100);
-    return sendAndConfirm(
+    final res = await sendAndConfirm(
       'buzzvol $v${pip ? ' pip' : ''}',
       matchOk: _okBuzzVol.hasMatch,
       timeout: timeout,
     );
+    if (res.ok) {
+      final m = _okBuzzVol.firstMatch(res.reply ?? '');
+      if (m != null) {
+        buzzVol = int.tryParse(m[1]!);
+        _markLiteFw();
+        _changed(now: true);
+      }
+    }
+    return res;
   }
 
   /// Enable/disable a hardware alert category on OUI-SPY Lite firmware.
@@ -888,11 +979,21 @@ class Board extends ChangeNotifier {
   }) async {
     if (!attached) return const BoardCmdResult.fail('Board is offline');
     if (!hasLiteFw) return const BoardCmdResult.fail('Requires OUI-SPY Lite firmware');
-    return sendAndConfirm(
+    if (!catBits.containsKey(cat)) return BoardCmdResult.fail('Unknown category: $cat');
+    final res = await sendAndConfirm(
       'buzzcat $cat ${on ? 1 : 0}',
       matchOk: _okBuzzCat.hasMatch,
       timeout: timeout,
     );
+    if (res.ok) {
+      final m = _okBuzzCat.firstMatch(res.reply ?? '');
+      if (m != null) {
+        buzzCatMask = int.tryParse(m[1]!.substring(2), radix: 16);
+        _markLiteFw();
+        _changed(now: true);
+      }
+    }
+    return res;
   }
 
   /// Play a category's piezo alert melody immediately on the board.
@@ -902,6 +1003,7 @@ class Board extends ChangeNotifier {
   }) async {
     if (!attached) return const BoardCmdResult.fail('Board is offline');
     if (!hasLiteFw) return const BoardCmdResult.fail('Requires OUI-SPY Lite firmware');
+    if (!catBits.containsKey(cat)) return BoardCmdResult.fail('Unknown category: $cat');
     return sendAndConfirm(
       'buzztest $cat',
       matchOk: (l) => l.startsWith('OK buzztest'),
@@ -916,9 +1018,58 @@ class Board extends ChangeNotifier {
   }) async {
     if (!attached) return const BoardCmdResult.fail('Board is offline');
     final v = pct.clamp(10, 100);
-    return sendAndConfirm(
+    final res = await sendAndConfirm(
       'blescan $v',
       matchOk: _okBleScan.hasMatch,
+      timeout: timeout,
+    );
+    if (res.ok) {
+      final m = _okBleScan.firstMatch(res.reply ?? '');
+      if (m != null) {
+        bleScanPct = int.tryParse(m[1]!);
+        _changed(now: true);
+      }
+    }
+    return res;
+  }
+
+  /// Set or clear BLE pairing PIN quietly so secrets never hit console ring or UI errors.
+  /// Firmware accepts '-' (clear custom PIN) or 6 digits not starting with 0.
+  Future<BoardCmdResult> setBlePinConfirmed(
+    String pin, {
+    Duration timeout = const Duration(milliseconds: 2500),
+  }) async {
+    if (!attached) return const BoardCmdResult.fail('Board is offline');
+    final clean = pin.trim();
+    if (clean != '-' && !RegExp(r'^[1-9]\d{5}$').hasMatch(clean)) {
+      return const BoardCmdResult.fail('PIN must be 6 digits (not starting with 0)');
+    }
+    return sendAndConfirm(
+      'blepin $clean',
+      matchOk: (l) => l.startsWith('OK blepin'),
+      quiet: true,
+      redactReply: true,
+      timeout: timeout,
+    );
+  }
+
+  /// Set or clear a device alias on the board via `alias <mac> <name|->` (works in any mode).
+  Future<BoardCmdResult> setAliasConfirmed(
+    String mac,
+    String name, {
+    Duration timeout = const Duration(milliseconds: 2500),
+  }) async {
+    if (!attached) return const BoardCmdResult.fail('Board is offline');
+    if (!unified) return const BoardCmdResult.fail('Requires unified firmware');
+    final cleanMac = mac.trim().toUpperCase();
+    if (!RegExp(r'^([0-9A-F]{2}:){5}[0-9A-F]{2}$').hasMatch(cleanMac)) {
+      return const BoardCmdResult.fail('Invalid MAC address');
+    }
+    final cleanName = name.replaceAll(RegExp(r'[^\x20-\x7E]'), '').trim();
+    final safeName = cleanName.length > 32 ? cleanName.substring(0, 32) : cleanName;
+    return sendAndConfirm(
+      ReconCmd.alias(cleanMac, safeName),
+      matchOk: (l) => l.startsWith('ALIAS ') && l.toUpperCase().contains(cleanMac),
       timeout: timeout,
     );
   }
@@ -942,6 +1093,12 @@ class Board extends ChangeNotifier {
     await send('buzzalert follow');
   }
 
+  /// Stop only the phone-local wardriving session when the board is disconnected.
+  void stopLocalTrackingOffline() {
+    Wardrive.I.stopSession();
+    _changed(now: true);
+  }
+
   /// Unified tracking toggle: Detector alerts + Wi-Fi/BLE logging + GPS track as one task.
   Future<BoardCmdResult> setTracking(
     bool on, {
@@ -952,8 +1109,8 @@ class Board extends ChangeNotifier {
       if (modeId != 'detector') {
         final sw = await switchModeConfirmed('detector');
         if (!sw.ok) return sw;
-        final deadline = DateTime.now().add(const Duration(seconds: 4));
-        while (modeId != 'detector' && DateTime.now().isBefore(deadline)) {
+        final watch = Stopwatch()..start();
+        while (modeId != 'detector' && watch.elapsed < const Duration(seconds: 4)) {
           await Future<void>.delayed(const Duration(milliseconds: 100));
         }
         if (modeId != 'detector') {
@@ -1026,22 +1183,21 @@ class Board extends ChangeNotifier {
   /// The board is on this phone (USB or Bluetooth), not reached through the dashboard.
   bool get local => _b is LocalMesh;
 
-  /// A line not echoed into the console (the phone's GPS, once a second); a local board only.
+  /// A line not echoed into the console (the phone's GPS, once a second; or secrets like blepin).
   Future<bool> sendQuiet(String line) async {
     final b = _b;
     return b is LocalMesh ? b.sendQuiet(line) : false;
   }
 
-  /// Ask the board what it is: `status` (Recon / mesh: an RST line), `CMD:VERSION` (Detector,
-  /// PCAP, BLE Sniff), `{"cmd":"get_config"}` (Flock-You), plus `tlm` and `buzzvol` so Lite
-  /// firmware reports buzzer volume and flags immediately on connect.
+  /// Ask the board for its full authoritative state on connect/reconnect: identity, telemetry,
+  /// detector presets, BLE scan duty cycle, and buzzer volume.
   Future<void> probe() async {
     if (probing) return;
     probing = true;
     probedAt = _clock();
     _changed(now: true);
     try {
-      for (final (i, l) in [BlueCmd.status, BlueCmd.version, BlueCmd.getConfig, 'tlm', 'buzzvol'].indexed) {
+      for (final (i, l) in [BlueCmd.status, 'tlm', 'det', 'blescan', 'buzzvol'].indexed) {
         if (i > 0) await Future<void>.delayed(const Duration(milliseconds: 120));
         await send(l);
       }
@@ -1231,17 +1387,34 @@ class Board extends ChangeNotifier {
     return (ok: false, err: lastErr ?? 'Board was busy scanning — try again');
   }
 
-  Future<({bool ok, String? err})> detSetPresetChecked(String id, bool on) => retryDetCommand(
-        sendCmd: () => send(ReconCmd.detPreset(id, on)),
-        readReply: () => ctl.lastReply,
-        readReplyTs: () => ctl.lastReplyTs,
-      );
+  Future<({bool ok, String? err})> detSetPresetChecked(String id, bool on) async {
+    if (!unifiedPresetIds.contains(id)) {
+      return (ok: false, err: 'Unknown preset: $id');
+    }
+    final res = await sendAndConfirm(
+      ReconCmd.detPreset(id, on),
+      matchOk: (l) => l.startsWith('OK det'),
+      matchErr: (l) => l.startsWith('ERR det'),
+      timeout: const Duration(milliseconds: 2200),
+      maxRetries: 4,
+      retryIf: (err) => err.contains('would not stop') || err.contains('busy'),
+      retryDelay: const Duration(milliseconds: 400),
+    );
+    return (ok: res.ok, err: res.error);
+  }
 
-  Future<({bool ok, String? err})> detClearFiltersChecked() => retryDetCommand(
-        sendCmd: () => send(ReconCmd.detClearFilters),
-        readReply: () => ctl.lastReply,
-        readReplyTs: () => ctl.lastReplyTs,
-      );
+  Future<({bool ok, String? err})> detClearFiltersChecked() async {
+    final res = await sendAndConfirm(
+      ReconCmd.detClearFilters,
+      matchOk: (l) => l.startsWith('OK det'),
+      matchErr: (l) => l.startsWith('ERR det'),
+      timeout: const Duration(milliseconds: 2200),
+      maxRetries: 4,
+      retryIf: (err) => err.contains('would not stop') || err.contains('busy'),
+      retryDelay: const Duration(milliseconds: 400),
+    );
+    return (ok: res.ok, err: res.error);
+  }
 
   Future<bool> detDevices() => send(ReconCmd.detDevices);
   Future<bool> detSetAlias(String mac, String name) async {
@@ -1789,6 +1962,7 @@ class Board extends ChangeNotifier {
     meshCh = _i(j['ch']) ?? meshCh;
     final rate = _s(j['rate']);
     if (rate.isNotEmpty) meshRate = rate;
+    onBoardStateSync?.call();
     _changed(now: true);
   }
 
@@ -1808,8 +1982,11 @@ class Board extends ChangeNotifier {
       fwKind = k;
       _family(BoardFamily.ouispy);
     }
+    if (j.containsKey('buzzer')) buzzerOn = j['buzzer'] == true || j['buzzer'] == 1 || j['buzzer'] == '1';
+    if (j.containsKey('led')) ledOn = j['led'] == true || j['led'] == 1 || j['led'] == '1';
     meshRole = _s(j['role']).isNotEmpty ? _s(j['role']) : meshRole;
     meshCh = _i(j['ch']) ?? meshCh;
+    onBoardStateSync?.call();
     _changed(now: true);
   }
 

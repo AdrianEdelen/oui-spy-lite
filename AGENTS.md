@@ -1,22 +1,21 @@
-# Agent Guidelines — OUI-SPY Lite
+# OUI-SPY Lite — Repo Rules
 
-## 1. Generalize User Examples (Never Leak Chat Context)
+Cross-project behavior rules live in `~/src/agents/rules/global.md` (single source of truth). This file holds only rules specific to `oui-spy-lite`.
 
-When the user mentions a personal scenario, hobby, device, or anecdote (e.g., riding a bike while wardriving, a friend's AirTag, a specific phone model), treat it strictly as an **illustrative example** to extrapolate the generalized product intent (portable RF logging, recognized third-party devices, modern 64-bit Android phones).
-
-- Do NOT copy personal anecdotes or chat-specific phrasing into UI text, button labels, subtitles, error messages, comments, READMEs, or changelogs.
-- Every user-facing string must read as neutral, standalone product copy for someone with zero context from the conversation.
-- Example: instead of `"unlock distinct bike beeps"`, write `"Install OUI-SPY Lite firmware for more features"` (or list the general capability plainly: buzzer volume, custom alert tones, diagnostics).
-
-## 2. Hardware Truthfulness & Call-and-Response
-
+## 1. Hardware Truthfulness & Call-and-Response
 - Never display `Connected` unless an actual transport link is open (`Backend.connected`).
-- Dropping or detaching a link must immediately wipe stale board state (`modeId`, `hasLiteFw`, `buzzVol`, `firmware`, `nodeId`, RX timestamps/lines).
-- Never flip hardware switches, sliders, scan duty, mode chips, or tracking state optimistically. Wait for the board's explicit `OK` / `ERR` reply, show inline busy state while awaiting confirmation, mutate state only on confirmed `OK`, and show clear positive or negative feedback (reverting or leaving unchanged on timeout/error).
-- Never render dead/disabled sliders in Settings when offline or on unsupported firmware — show a concise one-line status or install row instead.
+- Dropping or detaching a link immediately wipes stale board state (`modeId`, `hasLiteFw`, `buzzVol`, `buzzCatMask`, `buzzerOn`, `ledOn`, `ctl.wdOn`, `firmware`, `nodeId`, RX timestamp/lines).
+- Keep board-mirror state strictly nullable (`bool?`, `int?`) until reported by `TLM`/`RST`/`det`/`blescan` — never guess defaults (`?? true`, `?? 45`).
+- Route every board write through the single serialized `LocalMesh`/`Board.sendAndConfirm` wire queue: verb-scoped `ERR` handling, `quiet: true` + reply redaction for secrets (`blepin`), control-char rejection (`\r`/`\n`/`\x00`), inline busy state, zero optimistic flips, and explicit feedback on failures or partial/offline outcomes.
+- Keep `This Phone` alert preferences separate from `OUI-SPY Board` hardware controls — never overwrite board NVS (`bmask`) automatically on connect.
 
-## 3. SemVer & Repository Hygiene
-
-- Follow strict SemVer (`PATCH` for bug/reliability fixes such as `0.2.1`, `MINOR` for new features, `MAJOR` for breaking changes).
+## 2. Single-Device Scope & Hygiene
+- Keep UI focused on one regular 2-PCB OUI-SPY (no Recon/Tab5/multi-node/Car/MCP/FPV/SDR/SD-card controls).
+- Offline board controls collapse to concise status/action rows instead of dimmed chip walls or dead sliders.
+- Keep UI copy, labels, and docs neutral and standalone (never reference conversation anecdotes or personal hardware).
 - Never modify upstream snapshot directories (`snapshots/`).
-- Cover connection lifecycle transitions and board call-and-response behavior with real widget/unit tests (using real views, not stubs) before tagging a release.
+
+## 3. SemVer & Release Gates
+- Follow strict SemVer (`PATCH` for fixes, `MINOR` for UI/feature changes, `MAJOR` for breaking changes).
+- Before tagging a release: run `flutter analyze --no-pub` (0 errors, 0 warnings), `flutter test --no-pub` (covering real views across offline, pre-TLM, stock FW, Lite FW, timeout/`ERR`/`OK`, and link drop), `python3 tools/test_ouispy_doctor.py`, C++ host test (`firmware/test/host/rb_buzz_lite_test.cpp`), and `aapt2` APK + manifest verification.
+- Keep `AdrianEdelen/oui-spy-lite` private until explicitly approved to make public.

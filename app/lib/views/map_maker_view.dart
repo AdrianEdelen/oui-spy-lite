@@ -41,23 +41,17 @@ class MapMakerTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: MapMaker.I,
-    builder: (context, _) {
-      final cannot = card ? CardReader.I.cannot : null;
-      return Tile(
-        key: const ValueKey('map-maker'),
-        off: cannot != null,
-        icon: card ? Ph.simCard : Ph.mapTrifold,
-        color: C.accent,
-        title: card ? 'Put maps on the SD card' : 'Save a map',
-        subtitle: Text(
-          cannot ??
-              mapMakerSays(MapMaker.I) ??
-              (card ? "Pick an area, and its satellite pictures go on a microSD card for the Recon's MAP." : "Satellite pictures of an area: for this app with no internet, and for the Recon's SD card."),
-          style: T.meta,
-        ),
-        onTap: () => openMapMaker(context, card: card),
-      );
-    },
+    builder: (context, _) => Tile(
+      key: const ValueKey('map-maker'),
+      icon: Ph.mapTrifold,
+      color: C.accent,
+      title: 'Save a map',
+      subtitle: Text(
+        mapMakerSays(MapMaker.I) ?? 'Cache map tiles on this device for offline use.',
+        style: T.meta,
+      ),
+      onTap: () => openMapMaker(context, card: false),
+    ),
   );
 }
 
@@ -134,7 +128,6 @@ class _MapMakerViewState extends State<MapMakerView> with WidgetsBindingObserver
   int _want = usgsImagery.maxZoom; // how close in, as far as the area lets it
   String? _named;
   bool _app = true; // it is for the app's own map too
-  bool? _onCard; // and for the card; null until it is said
 
   List<CardInfo> _cards = const [];
   OwnSlot _slot = OwnSlot.none; // a phone, with no card picked
@@ -166,13 +159,10 @@ class _MapMakerViewState extends State<MapMakerView> with WidgetsBindingObserver
   /// Where it goes: the app's own map; the card that is picked. A card shows up switched on when it is good
   /// as it is: one to be formatted first may be in for something else.
   bool get _toApp => _picking ? _app : k.job!.keep;
-  bool get _toCard => _picking ? _onCard ?? (widget.card || (_card?.good ?? true)) : k.job!.card;
+  bool get _toCard => false;
 
   void _sendApp(bool on) => _picking ? setState(() => _app = on) : unawaited(k.want(keep: on));
-  void _sendCard(bool on) {
-    if (_picking) return setState(() => _onCard = on);
-    if (k.stage != MakerStage.done) unawaited(k.want(card: on)); // (done: it is picked for one more)
-  }
+  void _sendCard(bool on) {}
 
   @override
   void initState() {
@@ -185,14 +175,8 @@ class _MapMakerViewState extends State<MapMakerView> with WidgetsBindingObserver
         if (!mounted) return;
         setState(() => _loaded = true);
         _aim();
-        unawaited(_folderAgain());
       }),
     );
-    unawaited(_lookNow(fresh: true));
-    _look = Timer.periodic(const Duration(seconds: 2), (_) {
-      final life = WidgetsBinding.instance.lifecycleState ?? AppLifecycleState.resumed;
-      if (!_formatting && (CardReader.I.finds || life == AppLifecycleState.resumed)) unawaited(_lookNow()); // (not from a pocket)
-    });
   }
 
   @override
@@ -208,9 +192,7 @@ class _MapMakerViewState extends State<MapMakerView> with WidgetsBindingObserver
   }
 
   @override
-  void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed && !_formatting) unawaited(_lookNow(fresh: true)); // room made on it, elsewhere
-  }
+  void didChangeAppLifecycleState(AppLifecycleState state) {}
 
   MakerStage _was = MakerStage.none;
   MapJob? _job;
@@ -218,10 +200,9 @@ class _MapMakerViewState extends State<MapMakerView> with WidgetsBindingObserver
     if (!mounted) return;
     if (!identical(_job, k.job)) {
       _job = k.job;
-      if (k.stage == MakerStage.stopped) _backToIt(); // another one, out of the saved maps
+      if (k.stage == MakerStage.stopped) _backToIt();
     }
     if (k.stage == MakerStage.done && _was != MakerStage.done) _same = true;
-    if (k.fault != null) unawaited(_lookNow(fresh: true)); // whether it is still in, at once
     if (k.running) _another = false;
     _was = k.stage;
     setState(() {});
@@ -273,18 +254,6 @@ class _MapMakerViewState extends State<MapMakerView> with WidgetsBindingObserver
 
   /// The one it is written to.
   CardInfo? get _target => _toCard ? _card : null;
-
-  // The folder a map stopped part of the way goes to, picked before this page was opened: still its place.
-  Future<void> _folderAgain() async {
-    final to = k.card;
-    if (k.job == null || to == null || !to.folder || !CardReader.I.finds) return;
-    final f = await CardReader.I.folder(to.id);
-    if (!mounted || f == null || _folder != null) return;
-    setState(() {
-      _folder = f;
-      _sel = f.id;
-    });
-  }
 
   Future<void> _pickPlace() async {
     setState(() => _said = '');
@@ -466,7 +435,7 @@ class _MapMakerViewState extends State<MapMakerView> with WidgetsBindingObserver
   // ------------------------------------------------------------------- the page
 
   @override
-  Widget build(BuildContext context) => BarPage(
+  Widget build(BuildContext context) => ReconPage(
     title: 'Save a map',
     actions: [
       ListenableBuilder(
@@ -762,34 +731,13 @@ class _MapMakerViewState extends State<MapMakerView> with WidgetsBindingObserver
   // ------------------------------------------------------------------ where it goes
 
   /// Where the map goes, a switch each: this machine, for the app's own map, and the card, or a folder.
-  List<Widget> _whereTo() {
-    final l = _places, finds = CardReader.I.finds, cannot = CardReader.I.cannot;
-    return [
-      Row(
-        children: [
-          Expanded(child: Text('WHERE TO', style: T.silk)),
-          if (cannot == null && !_formatting && (finds || l.isNotEmpty)) _choose(finds ? 'Choose a folder' : 'Pick another'),
-        ],
-      ),
-      const SizedBox(height: 4),
-      _place(deskBuild ? Ph.desktop : Ph.deviceMobile, _toApp ? C.accent : C.silk, _upper(thisMachine), "The app's map, with no internet", () => _sendApp(!_toApp), key: 'map-to-app', on: _toApp),
-      if (cannot != null)
-        Opacity(opacity: 0.45, child: _place(Ph.simCard, C.silk, "The Recon's SD card", cannot, null))
-      else
-        ..._cardRows(),
-    ];
-  }
+  List<Widget> _whereTo() => [
+    const Text('WHERE TO', style: T.silk),
+    const SizedBox(height: 4),
+    _place(deskBuild ? Ph.desktop : Ph.deviceMobile, _toApp ? C.accent : C.silk, _upper(thisMachine), 'Cached on this device for offline map viewing', () => _sendApp(!_toApp), key: 'map-to-app', on: _toApp),
+  ];
 
   static String _upper(String s) => s[0].toUpperCase() + s.substring(1);
-
-  Widget _choose(String text) => InkWell(
-    key: const ValueKey('map-folder'),
-    onTap: _pickPlace,
-    child: Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 3),
-      child: Text(text, style: T.meta.copyWith(color: C.accent, fontWeight: FontWeight.w600)),
-    ),
-  );
 
   /// The cards that are in, and a folder that was picked; with none, how to get one here. [pick]: one is
   /// chosen for the map that is done (a check on it), not switched on or off.
@@ -1028,7 +976,6 @@ class _MapMakerViewState extends State<MapMakerView> with WidgetsBindingObserver
         if (j.keep) Btn('Show it', key: const ValueKey('map-show'), icon: Ph.mapTrifold, expand: true, onTap: () => showSavedMap(context, j.area)),
         _newMap(() {
           _out = '';
-          _onCard = null;
           unawaited(k.clear());
         }),
       ]),

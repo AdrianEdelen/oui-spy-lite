@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:ouispy_mesh/data/repo_firmware.dart';
+import 'package:ouispy_mesh/data/secrets.dart';
 
 void main() {
   late Directory tmpDir;
@@ -234,5 +235,91 @@ void main() {
     expect(rel!.tag, 'v0.1.0');
     expect(rel.sha256, realSha);
     expect(rel.assetUrl.toString(), 'https://github.com/AdrianEdelen/oui-spy-lite/releases/download/v0.1.0/ouispyblue-lite.bin');
+  });
+
+  test('setRepo clears saved PAT when switching repos and keeps it when unchanged', () async {
+    var repo = 'AdrianEdelen/oui-spy-lite';
+    var token = 'secret-pat';
+    final svc = RepoFwService(
+      cacheDir: () async => tmpDir,
+      readRepo: () async => repo,
+      writeRepo: (r) async => repo = r,
+      readToken: () async => token,
+      writeToken: (t) async => token = t,
+    );
+
+    await svc.setRepo('AdrianEdelen/oui-spy-lite');
+    expect(token, 'secret-pat');
+
+    await svc.setRepo('other-owner/other-repo');
+    expect(repo, 'other-owner/other-repo');
+    expect(token, isEmpty);
+  });
+
+  test('Authorization header is sent ONLY on hop 0 even if api.github.com redirects to api.github.com', () async {
+    final authSeen = <String?>[];
+    final client = MockClient((req) async {
+      authSeen.add(req.headers['authorization']);
+      if (authSeen.length == 1) {
+        return http.Response(
+          '',
+          302,
+          headers: {'location': 'https://api.github.com/repos/AdrianEdelen/oui-spy-lite/releases/123'},
+        );
+      }
+      return http.Response(
+        jsonEncode({
+          'tag_name': 'v0.3.0',
+          'assets': [
+            {
+              'name': 'SHA256SUMS.txt',
+              'size': 86,
+              'url': 'https://api.github.com/repos/AdrianEdelen/oui-spy-lite/releases/assets/101',
+            },
+            {
+              'name': 'ouispyblue-lite.bin',
+              'size': realBinBytes.length,
+              'url': 'https://api.github.com/repos/AdrianEdelen/oui-spy-lite/releases/assets/102',
+            },
+          ],
+        }),
+        200,
+      );
+    });
+    final svc = makeService(client, token: 'secret-pat');
+    await expectLater(svc.checkLatest(), throwsA(anything));
+    expect(authSeen.first, 'Bearer secret-pat');
+    expect(authSeen.length, greaterThanOrEqualTo(2));
+    expect(authSeen[1], isNull);
+  });
+
+  test('direct site fallback rejects path traversal in tag or file', () async {
+    final client = MockClient((req) async {
+      if (req.url.host == 'api.github.com') return http.Response('rate limit', 403);
+      return http.Response(
+        jsonEncode({
+          'tag': '../evil',
+          'file': 'ouispyblue-lite.bin',
+          'sha256': realSha,
+        }),
+        200,
+      );
+    });
+    final svc = makeService(client);
+    await expectLater(svc.checkLatest(), throwsA(isA<RepoFwError>()));
+  });
+
+  test('loadCached fails closed on empty or malformed sha256', () async {
+    await File('${tmpDir.path}/ouispyblue-repo.bin').writeAsBytes(realBinBytes);
+    await File('${tmpDir.path}/repo-meta.json').writeAsString(jsonEncode({'file': 'ouispyblue-lite.bin', 'sha256': ''}));
+    final svc = makeService(MockClient((_) async => http.Response('', 500)));
+    expect(await svc.loadCached(), isNull);
+
+    await File('${tmpDir.path}/repo-meta.json').writeAsString(jsonEncode({'file': 'ouispyblue-lite.bin', 'sha256': 'not-a-sha'}));
+    expect(await svc.loadCached(), isNull);
+  });
+
+  test('Secrets.plainFallback is disabled on all platforms', () {
+    expect(Secrets.plainFallback, isFalse);
   });
 }

@@ -175,9 +175,9 @@ class RidLookup extends ChangeNotifier {
   final Map<String, Future<FaaEntry?>> _air = {};
   SharedPreferences? _p;
   Future<void>? _loading;
-  bool _faaLookup = true;
+  bool _faaLookup = false;
 
-  /// Look serials up online on their own (the setting, default on).
+  /// Look serials up online on their own (the setting, opt-in default off).
   bool get faaLookup => _faaLookup;
   Future<void> setFaaLookup(bool v) async {
     await load();
@@ -197,7 +197,7 @@ class RidLookup extends ChangeNotifier {
   Future<void> _load() async {
     try {
       _p = await SharedPreferences.getInstance();
-      _faaLookup = _p!.getBool(settingKey) ?? true;
+      _faaLookup = _p!.getBool(settingKey) ?? false;
       final s = _p!.getString(prefsKey);
       if (s != null) {
         final j = jsonDecode(s);
@@ -471,6 +471,6 @@ class RidLookup extends ChangeNotifier {
     _air.clear();
     _loading = null;
     _p = null;
-    _faaLookup = true;
+    _faaLookup = false;
   }
 }

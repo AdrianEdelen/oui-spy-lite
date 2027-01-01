@@ -92,6 +92,8 @@ class Settings extends ChangeNotifier {
   /// Quick Silence: mutes all phone notifications/sounds and silences the board's hardware buzzer.
   bool quickSilence = false;
   bool? preSilenceBoardBuzzer;
+  /// Desired board buzzer state queued while offline (true = silence, false = restore).
+  bool? pendingBoardSilence;
 
   /// Following us, or staying around (follow.dart, Settings > Following): how sure the app must
   /// be (0 Low, 1 Medium, 2 High); which fixed nodes can say a device stays around (0 none, 1
@@ -203,6 +205,7 @@ class Settings extends ChangeNotifier {
     knownDevices = (_p.getStringList('knownDevices') ?? const []).toSet();
     quickSilence = _p.getBool('quickSilence') ?? false;
     preSilenceBoardBuzzer = _p.getBool('preSilenceBoardBuzzer');
+    pendingBoardSilence = _p.getBool('pending_board_silence');
     followTell = _times(_p.getString('followTell')) ?? {...followTellFirst};
     followTellDev = _times(_p.getString('followTellDev')) ?? {};
     followTellAny = _p.getInt('followTellAny') ?? 0;
@@ -286,6 +289,11 @@ class Settings extends ChangeNotifier {
       await _p.remove('preSilenceBoardBuzzer');
     } else {
       await _p.setBool('preSilenceBoardBuzzer', preSilenceBoardBuzzer!);
+    }
+    if (pendingBoardSilence == null) {
+      await _p.remove('pending_board_silence');
+    } else {
+      await _p.setBool('pending_board_silence', pendingBoardSilence!);
     }
     await _p.setString('followTell', jsonEncode(followTell));
     await _p.setString('followTellDev', jsonEncode(followTellDev));

@@ -347,6 +347,7 @@ class BoardDoctor {
     final stream = consoleStream();
     var linesHeard = 0;
     final sub = stream?.listen((c) {
+      if (c.src == 'phone') return;
       final line = c.line.trim();
       if (line.isEmpty) return;
       linesHeard++;
@@ -356,11 +357,10 @@ class BoardDoctor {
 
     try {
       onProgress?.call('Querying board identity...', 0.15);
-      await send('status');
-      await send('diag');
-      await send('tlm');
-      await send('blescan');
-      await send('det');
+      for (final (i, cmd) in const ['status', 'diag', 'tlm', 'blescan', 'det'].indexed) {
+        if (i > 0) await Future<void>.delayed(const Duration(milliseconds: 80));
+        await send(cmd);
+      }
       await Future<void>.delayed(probeTimeout);
 
       if (sampleDuration > Duration.zero) {
@@ -639,6 +639,14 @@ class BoardDoctor {
         status: DoctorStatus.skip,
         summary: s.wdOn == false ? 'Tracking is paused (wd off).' : 'Need two TLM samples to measure Wi-Fi intake.',
       ));
+    } else if (wdWifi < 0) {
+      checks.add(DoctorCheck(
+        id: 'wifi_rf',
+        title: 'Wi-Fi RF Intake',
+        status: DoctorStatus.warn,
+        summary: 'Wi-Fi counter reset during sample (${s.wdWifi0} → ${s.wdWifi1}).',
+        hint: 'Board likely rebooted mid-sample. Run Doctor again after it stabilizes.',
+      ));
     } else if (wdWifi > 0) {
       checks.add(DoctorCheck(
         id: 'wifi_rf',
@@ -665,6 +673,14 @@ class BoardDoctor {
         status: DoctorStatus.skip,
         summary: s.wdOn == false ? 'Tracking is paused (wd off).' : 'Need two TLM samples to measure BLE intake.',
       ));
+    } else if (wdBle < 0) {
+      checks.add(DoctorCheck(
+        id: 'ble_rf',
+        title: 'BLE RF Intake',
+        status: DoctorStatus.warn,
+        summary: 'BLE counter reset during sample (${s.wdBle0} → ${s.wdBle1}).',
+        hint: 'Board likely rebooted mid-sample. Run Doctor again after it stabilizes.',
+      ));
     } else if (wdBle > 0) {
       checks.add(DoctorCheck(
         id: 'ble_rf',
@@ -682,7 +698,7 @@ class BoardDoctor {
       ));
     }
 
-    // 9. Buzzer & Mute Mask
+    // 9. Buzzer & Mute Mask (reports board state directly; phone sounds are independent)
     if (!s.hasLiteFields) {
       checks.add(const DoctorCheck(
         id: 'buzzer',
@@ -692,7 +708,6 @@ class BoardDoctor {
       ));
     } else {
       final maskHex = '0x${(s.buzzMask ?? 0).toRadixString(16).padLeft(2, '0')}';
-      final expHex = expectedBuzzMask == null ? '' : '0x${expectedBuzzMask.toRadixString(16).padLeft(2, '0')}';
       if (s.buzzerOn == false) {
         checks.add(DoctorCheck(
           id: 'buzzer',
@@ -713,14 +728,6 @@ class BoardDoctor {
           summary: 'Board buzzer volume is 0% (mask $maskHex).',
           hint: 'Raise Board Buzzer Volume in Settings or tap Board Vol on the Track tab.',
         ));
-      } else if (expectedBuzzMask != null && s.buzzMask != expectedBuzzMask) {
-        checks.add(DoctorCheck(
-          id: 'buzzer',
-          title: 'Buzzer & Mute Mask',
-          status: DoctorStatus.warn,
-          summary: 'Board mask $maskHex does not match app toggles ($expHex).',
-          hint: 'Tap Sync Mute Mask below to align the board with your app settings.',
-        ));
       } else {
         checks.add(DoctorCheck(
           id: 'buzzer',
@@ -731,7 +738,7 @@ class BoardDoctor {
       }
     }
 
-    // 10. Phone GPS
+    // 10. Phone GPS (omit raw lat/lon so copied reports do not leak precise location)
     checks.add(_checkGps(gps));
     return checks;
   }
@@ -768,7 +775,7 @@ class BoardDoctor {
       id: 'phone_gps',
       title: 'Phone GPS',
       status: DoctorStatus.pass,
-      summary: '${gps.lat.toStringAsFixed(5)}, ${gps.lon.toStringAsFixed(5)} · ±${gps.accuracyM.round()} m · ${gps.ageS.round()}s ago.',
+      summary: 'Fix OK · ±${gps.accuracyM.round()} m · ${gps.ageS.round()}s ago.',
     );
   }
 }

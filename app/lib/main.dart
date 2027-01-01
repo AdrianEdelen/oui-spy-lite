@@ -10,90 +10,57 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart' show databaseFactoryFfi, sqfliteFfiInit;
 
-import 'auto/auto_desk.dart';
-import 'auto/auto_keyboard.dart';
-import 'data/remote_play.dart';
-import 'data/recon_sync.dart';
 import 'data/alerts.dart';
 import 'data/app_front.dart';
-import 'data/geofence.dart';
-import 'data/atak.dart';
-import 'data/home_assistant.dart';
-import 'data/rotor_mic.dart';
-import 'data/talk.dart';
-import 'data/talk_chat.dart';
 import 'data/backend.dart';
 import 'data/ble_io.dart';
 import 'data/ble_link.dart';
-import 'data/bluez.dart';
-import 'data/capture.dart';
-import 'data/net_finder.dart';
-import 'data/probes.dart';
 import 'data/blue_modes.dart';
-import 'data/car_mode.dart';
-import 'data/car_screen.dart';
+import 'data/bluez.dart';
 import 'data/dashboard.dart';
 import 'data/desk.dart';
 import 'data/desk_keep.dart';
 import 'data/desk_linux.dart';
-import 'data/linux_location.dart';
-import 'data/firmware.dart';
+import 'data/drone_log.dart';
+import 'data/firmware.dart' show FwRun;
 import 'data/follow.dart';
-import 'data/fpv.dart';
 import 'data/hunt_deletes.dart';
+import 'data/linux_location.dart';
 import 'data/local_mesh.dart';
-import 'data/macdb.dart';
 import 'data/lookup.dart';
-import 'data/mcp.dart';
-import 'data/mcp_app_tools.dart';
-import 'data/mcp_chat.dart';
-import 'data/mcp_grants.dart';
-import 'data/mcp_intel.dart';
-import 'data/mcp_llm.dart';
-import 'data/mcp_relay.dart';
-import 'data/mcp_reports.dart';
-import 'data/mcp_settings.dart';
-import 'data/sounds.dart';
-import 'data/temp_unit.dart';
-import 'data/mesh_link.dart';
-import 'data/model.dart';
-import 'data/settings.dart';
-import 'data/store.dart';
-import 'data/rid_lookup.dart';
-import 'data/saved_maps.dart' show showArea;
-import 'data/sdr.dart';
-import 'data/tri.dart';
-import 'data/updater.dart';
 import 'data/mac_serial.dart';
 import 'data/mac_serial_port.dart';
-import 'data/usb_link.dart';
-import 'data/drone_log.dart';
-import 'data/dronescout.dart';
+import 'data/macdb.dart';
+import 'data/model.dart';
 import 'data/recon_gps.dart';
-import 'data/sync.dart';
+import 'data/rid_lookup.dart';
+import 'data/saved_maps.dart' show showArea;
+import 'data/settings.dart';
+import 'data/store.dart';
+import 'data/temp_unit.dart';
+import 'data/tri.dart';
+import 'data/updater.dart';
+import 'data/usb_link.dart';
 import 'data/wardrive.dart';
 import 'data/watch.dart';
-import 'car_pace.dart';
 import 'theme.dart';
-import 'views/search_view.dart';
-import 'views/alerts_view.dart';
-import 'views/car_view.dart';
 import 'views/common.dart' show agoText;
-import 'views/map_view.dart';
-import 'views/pin_box.dart';
-import 'views/sdr_view.dart';
-import 'views/theme_picker.dart' show askReconTheme, followReconTheme;
-import 'views/shown.dart';
-import 'views/follow_view.dart' show wireFollow;
-import 'views/air_map.dart' show AirFeed;
 import 'views/console_view.dart';
 import 'views/doctor_view.dart';
+import 'views/follow_view.dart' show wireFollow;
 import 'views/lite_settings_view.dart';
+import 'views/map_view.dart';
+import 'views/pin_box.dart';
+import 'views/search_view.dart';
+import 'views/shown.dart';
 import 'views/track_view.dart';
 import 'views/wd_flag.dart' show WdMapPrefs, wireWardrive;
 
 /// Active tab index in the 3-tab OUI-SPY Lite shell: 0 Track, 1 Map, 2 Settings.
 final liteTab = ValueNotifier<int>(0);
+
+/// Active segment index inside TrackView: 0 Alerts, 1 All Signals.
+final trackSegment = ValueNotifier<int>(0);
 
 /// Everything the views share.
 class App {
@@ -189,20 +156,21 @@ class App {
     }
   }
 
-  /// Any mix runs at once (Settings > Connections); they all feed the one model. The views
-  /// act through the primary: the dashboard while it is up (names, marks and groups then
-  /// land where the web dashboard and the Tab5 see them), else the board on USB, else the
-  /// one over Bluetooth.
+  /// Offline fallback backed by local SQLite/prefs instead of a stopped Dashboard.
+  LocalMesh? _phoneOffline;
+
+  /// Any mix runs at once; they all feed the one model. Prefers the open USB or BLE board,
+  /// else falls back to a phone-only LocalMesh so offline reads/writes stay local.
   Backend get link {
     if (s.useDash && dash.c.up) return dash;
-    final u = usb?.isVrx == true ? null : usb; // a bare FPV receiver has no mesh to act on
+    final u = usb?.isVrx == true ? null : usb;
     for (final l in [u, ble]) {
       if (l != null && l.c.up) return l;
     }
-    return u ?? ble ?? usb ?? dash;
+    return u ?? ble ?? usb ?? (_phoneOffline ??= LocalMesh.phoneOf(m));
   }
 
-  /// The board on the phone itself (USB first), for what only it can do: its mode, its FPV.
+  /// The board on the phone itself (USB first), for what only it can do.
   LocalMesh? get local => usb ?? ble;
 
   /// Where board settings go: the board on the phone (preferring an actually open link), past a
@@ -215,30 +183,23 @@ class App {
     return u ?? b ?? usb;
   }
 
-  /// The MCP client of the board on the phone (a Recon's MCP server, over its console).
-  McpClient? get mcp => board?.mcp;
-
   bool _syncing = false, _again = false;
   StreamSubscription<bool>? _usbUp, _bleUp;
 
-  /// The USB serial number of the board on USB (the MCP relay names it to the bridge).
+  /// The USB serial number of the board on USB.
   String usbSerial = '';
-  Backend? _wiredLink, _wiredBoard, _wiredFpv;
+  Backend? _wiredLink, _wiredBoard;
 
   /// Board on USB switched off: its port is closed now, not after a pick in flight (on the
-  /// Mac, flashing and the MCP bridge can open it again at once).
+  /// Mac, flashing can open it again at once).
   Future<void> releaseUsb() async {
     await MacUsb.I?.enable(false);
     await _stopUsb();
     await pick();
   }
 
-  // (a computer's board on USB, from Settings > Connections: the search ([MacUsb]) says when
-  // its board comes or goes, and that event links it ([pick]); what is let go of is closed here,
-  // at once)
-
-  /// The board on USB let go of now: its port is free for a flash or the MCP bridge, and no port
-  /// is opened until it is taken back. Board on USB stays on.
+  /// The board on USB let go of now: its port is free for a flash, and no port is opened until
+  /// it is taken back. Board on USB stays on.
   Future<void> letGoUsb() async {
     await MacUsb.I?.letGo();
     await _stopUsb();
@@ -249,8 +210,7 @@ class App {
     await MacUsb.I?.takeBack();
   }
 
-  /// The board on USB to use from now on (its key, '' automatic): the one in use let go of at
-  /// once when it is another, the one picked linked as soon as the search has it.
+  /// The board on USB to use from now on (its key, '' automatic).
   Future<void> pickUsb(String key) async {
     final f = MacUsb.I;
     if (f == null) return;
@@ -260,19 +220,14 @@ class App {
     if (key.isNotEmpty && l is UsbLink && l.key != key) await _stopUsb(only: was);
   }
 
-  /// [b] is still the board to use: on a computer the search may have let go of it, or moved to
-  /// another board, while a pick waited.
   static bool _current(UsbBoard b) => b is! MacBoard || identical(MacUsb.I?.board, b);
 
-  /// The connection to the board on USB closed now (only while it is still [only], when given),
-  /// and what followed it let go.
   Future<void> _stopUsb({LocalMesh? only}) async {
     final u = usb;
     if (u == null || (only != null && !identical(u, only))) return;
     usb = null;
     await _usbUp?.cancel();
     _usbUp = null;
-    await McpRelay.I.follow(null, mcpOn: false);
     await u.stop();
     Wardrive.I.sourceGone();
     rewire();
@@ -303,58 +258,43 @@ class App {
     try {
       do {
         _again = false;
-        // the dashboard; in a car after the board, and not waited for: it is at home, and looking for it
-        // takes seconds
-        final car = CarScreen.I.on;
-        if (!car) await _pickDash();
-        // a board on USB
+        await _pickDash();
         final boards = await UsbLink.boards(on: s.useUsb);
-        // plugged out and back in faster than the events came: the old device is gone
-        // even though a board is there, so start over on the new one (on a computer: another
-        // board picked, or the same one found anew, back from a restart or a replug, perhaps
-        // at another path: Linux numbers its ttyACM ports afresh)
         final was = usb, wl = was?.link;
         bool same(UsbBoard d) => wl is UsbLink && (d is MacBoard ? identical(d, wl.board) : d.key == wl.key);
         if (was != null && wl is UsbLink && boards.isNotEmpty && !boards.any(same)) {
           if (identical(usb, was)) usb = null;
           await _usbUp?.cancel();
           _usbUp = null;
-          await McpRelay.I.follow(null, mcpOn: false);
           await was.stop();
         }
-        // (a computer: the search may have let go of the board, or moved to another one, while
-        // this waited; the next pick follows it)
         if (boards.isNotEmpty && usb == null && _current(boards.first)) {
           final u = LocalMesh(m, UsbLink(boards.first));
           usb = u;
           await _usbUp?.cancel();
-          _usbUp = u.link.state.where((up) => up).listen((_) {
+          _usbUp = u.link.state.listen((up) {
             if (!identical(usb, u)) return;
+            if (!up) {
+              Wardrive.I.sourceGone();
+              rewire();
+              return;
+            }
             rewire();
             Future.delayed(const Duration(milliseconds: 300), () async {
               if (!identical(usb, u) || !u.link.open) return;
               await Board.I.probe();
-              if (s.quickSilence && Board.I.attached && Board.I.buzzerOn != false) {
-                unawaited(Board.I.setAudio(buzzer: false, led: Board.I.ledOn ?? true));
-              }
-              if (identical(usb, u)) unawaited(ReconSync.I.linked(u));
             });
           });
           await u.start();
-          // AI clients on this computer reach the Recon's MCP through the app while it holds the
-          // port (data/mcp_relay.dart): only while MCP is on
           usbSerial = boards.first.key;
-          unawaited(McpRelay.I.follow(u.link, serial: usbSerial, mcpOn: McpAccess.I.on));
         } else if (boards.isEmpty && usb != null) {
           final u = usb!;
           usb = null;
           await _usbUp?.cancel();
           _usbUp = null;
-          await McpRelay.I.follow(null, mcpOn: false);
           await u.stop();
-          Wardrive.I.sourceGone(); // unplugged: the wardrive it was feeding ends and is saved
+          Wardrive.I.sourceGone();
         }
-        // a board over Bluetooth
         final want = bleHere && s.useBle && s.bleId.isNotEmpty;
         if (want) watchBle();
         final cur = ble;
@@ -362,36 +302,23 @@ class App {
           await cur?.stop();
           final link = BleLink(s.bleId, s.bleName.isEmpty ? 'OUI-SPY' : s.bleName);
           final b = LocalMesh(m, link);
-          // the Mac: a link it loses, or an ask that failed, is not taken again by itself
           link.onLost = () => unawaited(_bleLost(b, link));
           ble = b;
           _bleSince = timeNow();
-          // ask the board what it is the moment the link is up, and again after every
-          // reconnect: status, version and config come straight back instead of after a
-          // fixed wait (the Recon holds its own scans while a phone connects, so it answers
-          // at once)
           await _bleUp?.cancel();
-          _bleUp = b.link.state.where((up) => up).listen((_) {
-            if (usb?.link.open != true && identical(ble, b)) {
+          _bleUp = b.link.state.listen((up) {
+            if (!identical(ble, b)) return;
+            if (!up) {
+              if (usb?.link.open != true) Wardrive.I.sourceGone();
+              rewire();
+              return;
+            }
+            if (usb?.link.open != true) {
               rewire();
               Future.delayed(const Duration(milliseconds: 150), () async {
-                if (usb?.link.open == true || !identical(ble, b)) return;
+                if (usb?.link.open == true || !identical(ble, b) || !b.link.open) return;
                 await Board.I.probe();
-                if (s.quickSilence && Board.I.attached && Board.I.buzzerOn != false) {
-                  unawaited(Board.I.setAudio(buzzer: false, led: Board.I.ledOn ?? true));
-                }
-                // MCP's switches, asked after every reconnect: they may have changed on the
-                // Recon's own screen meanwhile (a Recon first heard asks in Board.onRecon); and
-                // whether it has `mcp json` asked afresh (a reconnect can be new firmware); the
-                // OUI SPY build of the Recon's firmware has the same MCP server
-                if (Board.I.unified) {
-                  Board.I.ctl.mcpJson = null;
-                  await Board.I.mcpStatus();
-                }
-                // a board picked while its name was hidden: its own name, from the board
                 if (s.bleName == hiddenBoardName && usb?.link.open != true && identical(ble, b)) unawaited(_bleOwnName(b));
-                // everything else it holds, and the catches it made while nothing was linked
-                if (usb?.link.open != true && identical(ble, b)) unawaited(ReconSync.I.linked(b));
               });
             }
           });
@@ -401,12 +328,9 @@ class App {
           _bleUp = null;
           await cur.stop();
           ble = null;
+          if (usb?.link.open != true) Wardrive.I.sourceGone();
         }
         rewire();
-        if (car) {
-          final busy = _dashBusy; // (switched while it was being looked for: after that)
-          unawaited((busy == null ? _pickDash() : busy.then((_) => _pickDash())).catchError((_) {}));
-        }
       } while (_again);
     } finally {
       _syncing = false;
@@ -414,20 +338,7 @@ class App {
     m.changed();
   }
 
-  /// On a car's screen the Recon on its USB is looked for as well as waited for: some radios send the
-  /// word of a board plugged in without the board in it, or none after they slept. [now]: one that would not open
-  /// is tried at once (the app is back in front: what held it may be gone).
-  Future<void> lookUsb({bool now = false}) async {
-    if (!CarScreen.I.on || !s.useUsb || _syncing) return;
-    final there = await usbBoardsNow();
-    if (there == null) return;
-    final l = usb?.link;
-    if (UsbLink.astray(there, l is UsbLink ? l : null)) return pick();
-    if (l is UsbLink) l.again(now: now);
-  }
-
-  /// The name of the board linked over Bluetooth ([b]) when it was picked with its name hidden
-  /// ([hiddenBoardName]), asked of the board (`blename`): its name from then on.
+  /// The name of the board linked over Bluetooth ([b]) when it was picked with its name hidden.
   Future<void> _bleOwnName(LocalMesh b) async {
     final ctl = Board.I.ctl;
     ctl.bleAirName = null;
@@ -442,16 +353,13 @@ class App {
     m.changed();
   }
 
-  /// The Mac's link to its board is gone and does not come back by itself ([bleByPick]):
-  /// Board over Bluetooth goes off, so its switch says so and the next launch leaves the
-  /// board alone too. Switching it on, or picking the board, links again.
   Future<void> _bleLost(LocalMesh b, BleLink l) async {
-    if (!identical(ble, b)) return; // switched off, or another board picked, meanwhile
+    if (!identical(ble, b)) return;
     s.useBle = false;
     await s.save();
     m.toast(
       l.lastUp.millisecondsSinceEpoch > 0
-          ? '${l.label} dropped: switch Board over Bluetooth on in Settings to link again'
+          ? '${l.label} dropped: switch Bluetooth on in Settings to link again'
           : '${l.label} did not link (out of range, or the phone holds it)',
     );
     await pick();
@@ -461,17 +369,10 @@ class App {
   void rewire() {
     final l = link;
     final Backend? bo = board ?? (s.useDash ? dash : null);
-    final fp = local ?? dash;
     if (!identical(l, _wiredLink)) {
       _wiredLink = l;
       Wardrive.I.attach(l);
     }
-    // the Recon's all-radio capture follows the board on the phone
-    final bc = board;
-    Capture.I.attach(bc is LocalMesh ? bc.console : null);
-    Probes.I.attach(bc is LocalMesh ? bc.console : null); // probe requests into the probe database
-    NetFinder.I.attach(bc is LocalMesh ? bc.console : null); // FREEDRIVER: open networks that reach the internet
-    // the board on the phone feeds the lists too while the dashboard is the main source
     final side = local;
     Wardrive.I.attachSide(side != null && !identical(side, l) ? side.console : null);
     if (bo == null) {
@@ -483,79 +384,37 @@ class App {
       final moved = _wiredBoard != null;
       _wiredBoard = bo;
       Board.I.attach(bo);
-      // moved past a receiver to the node over Bluetooth: ask the new one what it is
       if (moved && bo is LocalMesh && bo.link.open) Future.delayed(const Duration(milliseconds: 500), Board.I.probe);
     }
-    if (!identical(fp, _wiredFpv)) {
-      _wiredFpv = fp;
-      Fpv.I.attach(fp);
-    }
-    C5Gate.I.check(); // a receiver on USB came or went, or the board moved
   }
 }
 
-// ---- names and the FAA switch, shared with a Recon on this phone
+// ---- device names shared with the connected board
 
 final _aliasSent = <String, (String, int)>{};
 
-/// Names a device here, and on the connected Recon too (its `alias` verb), so a name set on
-/// either side shows on both. [name] '' clears it.
-Future<void> renameDevice(String mac, String name) async {
+/// Saves a device name locally, then confirms it on the connected board via `alias`.
+Future<BoardCmdResult> renameDevice(String mac, String name) async {
   mac = mac.toUpperCase();
   name = name.trim();
   await App.I.link.setAlias(mac, name);
-  if (Board.I.unified) {
+  if (Board.I.attached && Board.I.unified) {
     _aliasSent[mac] = (name, timeNow().millisecondsSinceEpoch);
-    await Board.I.send(ReconCmd.alias(mac, name));
+    return Board.I.setAliasConfirmed(mac, name);
   }
+  return const BoardCmdResult.ok('Saved on phone (board offline)');
 }
 
-/// A name set on the Recon's screen (its `ALIAS` line).
 void _aliasFromRecon(String mac, String name) {
   final s = _aliasSent[mac];
-  if (s != null && s.$1 == name && timeNow().millisecondsSinceEpoch - s.$2 < 10000) return; // ours, echoed
+  if (s != null && s.$1 == name && timeNow().millisecondsSinceEpoch - s.$2 < 10000) return;
   if (App.I.m.aliasOf(mac) == name) return;
   App.I.link.setAlias(mac, name);
 }
 
-/// The app's data for MCP (the MCP tab's tools, its reports and intel), within the grants.
-McpData mcpData() => McpData(
-  App.I.m,
-  access: McpAccess.I,
-  rename: renameDevice,
-  mute: (mac, muted) async {
-    final m = App.I.m;
-    if (m.muted.contains(mac.toUpperCase()) != muted) m.toggleMute(mac);
-    App.I.s.muted = m.muted;
-    await App.I.s.save();
-  },
-  me: () {
-    final f = Wardrive.I.fix;
-    if (f != null) return (f.lat, f.lon);
-    final p = ReconGps.I.last;
-    return p == null ? null : (p.latitude, p.longitude);
-  },
-);
+AppLifecycleListener? appResume;
+AppLifecycleListener? linuxExit;
 
-/// A board with the Recon's MCP server is on this phone (Bluetooth or USB) with its link up: a
-/// Recon, or an OUI SPY on the OUI SPY build of its firmware. What MCP needs.
-bool reconLinked() {
-  final b = App.I.board;
-  return b != null && b.link.open && Board.I.local && Board.I.unified;
-}
-
-/// The FAA lookup switch, here and on the connected Recon.
-Future<void> setFaaLookupEverywhere(bool on) async {
-  await RidLookup.I.setFaaLookup(on);
-  if (Board.I.unified) await Board.I.send(ReconCmd.faaAuto(on));
-}
-
-AppLifecycleListener? appResume; // kept: it listens for as long as the app runs
-AppLifecycleListener? linuxExit; // the same
-
-/// Linux, quitting (the window closed, SIGTERM at logout, Ctrl+C in a terminal): the links BlueZ
-/// holds for the app let go first. BlueZ keeps a link up after the app that made it has gone
-/// (the Mac and the phones let go with the app), and a Recon takes one link at a time.
 void _linuxLetGoAtExit() {
   linuxExit = AppLifecycleListener(
     onExitRequested: () async {
@@ -566,76 +425,133 @@ void _linuxLetGoAtExit() {
   for (final sig in [ProcessSignal.sigterm, ProcessSignal.sigint]) {
     sig.watch().listen((_) async {
       await BleIo.letGoAll();
-      await McpRelay.I.stop();
       exit(0);
     });
   }
 }
 
+bool _reconcilingSilence = false;
+
 /// Quick Silence toggle: persists across restarts, mutes all phone notifications/sounds,
-/// and silences (or restores) the connected board's hardware buzzer.
+/// and silences (or queues silencing for) the connected board without guessing unknown LED state.
 Future<void> setQuickSilence(bool silent) async {
   final s = App.I.s;
   final m = App.I.m;
   final b = Board.I;
+  final wasSilent = s.quickSilence;
+  s.quickSilence = silent;
+  m.setMuteAll(silent);
   if (silent) {
-    if (!s.quickSilence && b.attached && b.buzzerOn != null) {
+    if (!wasSilent && b.attached && b.buzzerOn != null) {
       s.preSilenceBoardBuzzer = b.buzzerOn;
     }
-    s.quickSilence = true;
-    m.setMuteAll(true);
-    await s.save();
-    if (b.attached) {
-      final res = await b.setAudio(buzzer: false, led: b.ledOn ?? true);
+    if (!b.attached || b.ledOn == null) {
+      s.pendingBoardSilence = true;
+      await s.save();
       m.toast(
-        res.ok
-            ? 'Phone & board silenced (confirmed)'
-            : 'Phone silenced; board did not confirm: ${res.error}',
+        !b.attached
+            ? 'Phone silenced — board will silence on connect'
+            : 'Phone silenced — waiting for board state to sync',
       );
+      return;
+    }
+    s.pendingBoardSilence = null;
+    await s.save();
+    final res = await b.setAudio(buzzer: false, led: b.ledOn!);
+    if (!res.ok) {
+      s.pendingBoardSilence = true;
+      await s.save();
+      m.toast('Phone silenced; board did not confirm: ${res.error}');
     } else {
-      m.toast('Phone silenced (board offline)');
+      m.toast('Phone & board silenced (confirmed)');
     }
   } else {
     final restoreBuz = s.preSilenceBoardBuzzer ?? true;
-    s.quickSilence = false;
-    s.preSilenceBoardBuzzer = null;
-    m.setMuteAll(false);
-    await s.save();
-    if (b.attached) {
-      final res = await b.setAudio(buzzer: restoreBuz, led: b.ledOn ?? true);
+    if (!b.attached || b.ledOn == null) {
+      s.pendingBoardSilence = false;
+      await s.save();
       m.toast(
-        res.ok
-            ? 'Unmuted (board buzzer ${restoreBuz ? 'on' : 'off'}, confirmed)'
-            : 'Phone unmuted; board did not confirm: ${res.error}',
+        !b.attached
+            ? 'Phone unmuted — board will unmute on connect'
+            : 'Phone unmuted — waiting for board state to sync',
       );
-    } else {
-      m.toast('Phone unmuted');
+      return;
     }
+    s.pendingBoardSilence = null;
+    s.preSilenceBoardBuzzer = null;
+    await s.save();
+    final res = await b.setAudio(buzzer: restoreBuz, led: b.ledOn!);
+    m.toast(
+      res.ok
+          ? 'Unmuted (board buzzer ${restoreBuz ? 'on' : 'off'}, confirmed)'
+          : 'Phone unmuted; board did not confirm: ${res.error}',
+    );
   }
 }
 
+void _onBoardStateSync() {
+  if (!App.ready) return;
+  final s = App.I.s;
+  final m = App.I.m;
+  final b = Board.I;
+
+  // Day-2 auto-resume: if the board reports active tracking with no open phone session, start one.
+  if (b.isTracking && Wardrive.I.mode == WdMode.sessions && Wardrive.I.current == null) {
+    unawaited(Wardrive.I.startSession());
+  }
+
+  // Reconcile pending or drifted Quick Silence state once authoritative LED state is known.
+  if (_reconcilingSilence || !b.attached || b.ledOn == null) return;
+  final needSilence = s.pendingBoardSilence == true || (s.quickSilence && b.buzzerOn == true);
+  final needRestore = s.pendingBoardSilence == false && !s.quickSilence;
+  if (!needSilence && !needRestore) return;
+
+  _reconcilingSilence = true;
+  unawaited(() async {
+    try {
+      if (needSilence) {
+        if (s.preSilenceBoardBuzzer == null && b.buzzerOn != null) {
+          s.preSilenceBoardBuzzer = b.buzzerOn;
+        }
+        final res = await b.setAudio(buzzer: false, led: b.ledOn!);
+        if (res.ok) {
+          s.pendingBoardSilence = null;
+          await s.save();
+          m.toast('Board silenced to match Quick Silence');
+        }
+      } else {
+        final restoreBuz = s.preSilenceBoardBuzzer ?? true;
+        final res = await b.setAudio(buzzer: restoreBuz, led: b.ledOn!);
+        if (res.ok) {
+          s.pendingBoardSilence = null;
+          s.preSilenceBoardBuzzer = null;
+          await s.save();
+          m.toast('Board buzzer restored (confirmed)');
+        }
+      }
+    } finally {
+      _reconcilingSilence = false;
+    }
+  }());
+}
+
+@visibleForTesting
+void syncBoardStateForTest() => _onBoardStateSync();
+
 Future<void> main() async {
-  // (Android: a car's radio is asked for as many pictures as its chip can do; a phone as ever)
-  defaultTargetPlatform == TargetPlatform.android ? CarBinding.start() : WidgetsFlutterBinding.ensureInitialized();
-  // Linux (and Windows): the database through package:sqlite3, sqflite having no plugin there
-  // (macdb.dart); the phones and the Mac keep sqflite's own
+  WidgetsFlutterBinding.ensureInitialized();
   if (defaultTargetPlatform == TargetPlatform.linux || defaultTargetPlatform == TargetPlatform.windows) {
     sqfliteFfiInit();
     MacDb.factory = databaseFactoryFfi;
   }
-  await LinuxLocation.install(); // Linux: GeoClue told the app's own id (linux_location.dart)
+  await LinuxLocation.install();
   SystemChrome.setSystemUIOverlayStyle(const SystemUiOverlayStyle(statusBarColor: Colors.transparent, systemNavigationBarColor: C.bg));
   final s = Settings();
   await s.load();
-  C.me = Color(s.meColor); // your color, as you picked it
-  applyReconTheme(reconThemeIndex(s.theme)); // the theme picked in Settings, before anything is drawn
-  tempFahrenheit.value = s.tempF; // temperatures in F or C, as last picked here or on the Recon
-  await CarScreen.I.load(s.carMode); // car mode: its layout from the first frame (car_view.dart)
-  // ... which opens on the wardrive map: how that is held is known before it is built (flutter_map takes no
-  // other gestures between a map's first build and its first layout)
+  C.me = Color(s.meColor);
+  applyReconTheme(reconThemeIndex(s.theme));
+  tempFahrenheit.value = s.tempF;
   await WdMapPrefs.I.load();
-  await AirFeed.I.load();
-  await AirFeed.sea.load();
   final m = Model()..muted.addAll(s.muted);
   m.setMuteAll(s.quickSilence);
   m.droneWindow = s.droneHours == 0 ? const DroneWindow.all() : DroneWindow.hours(s.droneHours);
@@ -643,179 +559,32 @@ Future<void> main() async {
   App.I = App._(m, s, dash);
   await Lookup.I.load();
   await Watch.I.load();
-  await HuntDeletes.I.load(); // what was deleted from the hunt's lists (hunt_delete.dart)
+  await HuntDeletes.I.load();
   // Updater disabled in OUI-SPY Lite so upstream Recon APKs never overwrite this app.
   await RidLookup.I.load();
   App.I.m.onDrone = RidLookup.I.ensure;
-  // a Recon on this phone shares the device names and the FAA lookup switch
   Board.onAlias = _aliasFromRecon;
-  // the Recon's FAA switch is the same switch: asked on connect, followed when it changes;
-  // its MCP switches too (Settings > MCP shows them, and the MCP tab needs MCP on)
-  Board.onRecon = () async {
-    await Board.I.send(ReconCmd.faa);
-    await Board.I.mcpStatus();
-    await Board.I.send(ReconCmd.ride); // the nodes riding with it (the Fleet's node pages)
-    // its screen theme, which the app wears while it follows the Recon (Settings > Theme)
-    if (App.I.s.themeFollow) await askReconTheme();
-    // the unit its screen shows temperatures in, which the Grove views show too
-    await askReconTempUnit();
-  };
-  Board.onFaaAuto = (on) {
-    if (RidLookup.I.faaLookup != on) RidLookup.I.setFaaLookup(on);
-  };
-  // the Recon's theme, asked on connect and said whenever it changes on the Recon
-  Board.onTheme = (n, name) {
-    if (Board.I.family == BoardFamily.recon) followReconTheme(App.I.s, name);
-  };
-  // F or C, asked on connect and said whenever it changes on the Recon (its thermal screen's options)
-  Board.onTempUnit = (f) {
-    if (Board.I.family == BoardFamily.recon) followReconTempUnit(App.I.s, f);
-  };
-  // car mode, the same here and on the Recon on a car's radio: asked at every link (recon_sync.dart), said
-  // when it is switched on the Recon
-  Board.onCarMode = (on) async {
-    final id = Board.I.nodeId;
-    if (Board.I.family != BoardFamily.recon) return;
-    if (App.I.onCable) await CarScreen.I.learn(); // (a tablet on its own battery is no radio)
-    if (Board.I.nodeId == id) followReconCarMode(App.I.s, on, id: id, cable: App.I.onCable);
-  };
-  // FAA records shared both ways: what the Recon has lands here, what the phone gets goes
-  // to the Recon (its card keeps it), so either one online is enough
-  Board.onFaaRecord = (serial, found, make, model, status) => RidLookup.I.fromRecon(serial, found, make: make, model: model, status: status);
-  RidLookup.onAnswer = (serial, e) {
-    if (!Board.I.unified) return;
-    final i = e.items.firstOrNull;
-    Board.I.send(ReconCmd.faaPut(serial, i != null, make: '${i?['makeName'] ?? ''}', model: '${i?['modelName'] ?? ''}', status: '${i?['status'] ?? ''}'));
-  };
+  Board.I.onBoardStateSync = _onBoardStateSync;
   App.I.m.onDroneReport = DroneLog.I.add;
-  ReconSync.onPastDrone = DroneLog.I.addPast; // a Recon's kept drone reports, at their own time
-  // MCP: its switches and grants (the Recon's while one is linked), the provider set up in
-  // Settings > MCP, the MCP tab while MCP is on and a provider is set up, the conversation over
-  // the app's data and the Recon's console, the reports and the intel
-  unawaited(McpSettings.I.load()); // (its keys come out of secure storage: not held up for)
-  await McpAccess.I.load();
-  McpAccess.I
-    ..reconHere = reconLinked
-    ..watch(Board.I)
-    // MCP switched on or off: the relay for AI clients on this computer follows it
-    ..addListener(() {
-      try {
-        unawaited(McpRelay.I.follow(App.I.usb?.link, serial: App.I.usbSerial, mcpOn: McpAccess.I.on));
-      } on StateError {
-        // the app is not up yet: the board's own start follows MCP then
-      }
-    });
-  McpGate.I.watch(McpAccess.I, McpSettings.I);
-  McpChat.I
-    ..client = (() => App.I.mcp)
-    ..provider = (() => providerFor(McpSettings.I))
-    ..linked = reconLinked
-    ..data = mcpData
-    ..onMcpOff = Board.I.mcpStatus; // the Recon said MCP is off: its switches, asked afresh
-  McpReports.I
-    ..provider = (() => providerFor(McpSettings.I))
-    ..data = mcpData
-    ..notify = (title, body) {
-      if (!App.I.m.muteAll) unawaited(Sounds.I.out(title: title, body: body, notify: App.I.s.notify));
-    };
-  unawaited(McpReports.I.load().then((_) => McpReports.I.start()));
-  McpIntel.I
-    ..provider = (() => providerFor(McpSettings.I))
-    ..data = mcpData
-    ..watch(m);
-  unawaited(McpIntel.I.load());
-  // the phone and the dashboard in sync, the phone the higher truth (sync.dart)
-  App.I.m.onDashFleet = Sync.I.dashNodes;
-  App.I.m.onDashAliases = Sync.I.dashAliases;
   await loadTriModel();
-  await MeshLink.I.init(App.I.m); // the phone's own Meshtastic radio, when one is set up
   TriTrails.I.attach(m);
   m.watcher = (d) => Watch.I.match(d, m.targets[d.mac]);
   AlertOut(m, s).start();
-  Geofence.I.start(m);
-  await Atak.I.load(m);
-  // Home Assistant (Settings > Home Assistant): off until switched on; the detection side of
-  // the boards here as its entities, over MQTT (home_assistant.dart). FPV counts as on the air
-  // while the receiver's last find or lock is fresh, beside its events.
-  HomeAssistant.I
-    ..fpvLastHeard = () {
-      var t = Fpv.I.dets.firstOrNull?.ts ?? 0.0;
-      for (final c in Fpv.I.contacts) {
-        if (c.video && c.last > t) t = c.last;
-      }
-      return t;
-    }
-    ..attach(m);
-  unawaited(HomeAssistant.I.load()); // (its login comes out of secure storage: not held up for)
-  // the rotor module (Drones > Rotor mic): the rotors this phone heard, and a word when one is
-  await RotorMic.I.load();
-  RotorMic.I.onNew = (d) {
-    m.toast('ROTOR? ${d.hz.round()} Hz: heard by the Recon');
-    HomeAssistant.I.rotor(d);
-  };
-  // the Recon's live ROTOR MIC rows and waveform, binary, off whichever link it is on
-  ConsoleDemux.onMic = (p) => Board.I.ctl.micLive.packet(p);
-  // TALK (Fleet > Talk): the walkie's kept overs and switches, and its voice off whichever link
-  // the board is on
-  await Talk.I.load();
-  ConsoleDemux.onVoice = Talk.I.packet;
-  ConsoleDemux.onScreen = RemotePlay.I.packet; // GAMES: the Recon's screen, off whichever link it is on
-  await TalkChat.I.load(); // Talk > Chat: its messages kept, the board's CHAT lines
-  ReconGps.I.start(); // the phone's GPS to a Recon that is set to use it
-  // the C5's screens (FPV, the SDR, the Grove sensors) only while the board here can have them:
-  // an OUI SPY has no C5 (a bare FPV receiver on USB keeps FPV whatever else is linked)
-  C5Gate.I.watch(Board.I, receiver: () => App.I.usb?.isVrx == true);
-  // the Mac and Linux: a board's S3 on the computer's USB, found among the serial ports
-  // (mac_serial.dart; the ports listed from IOKit on the Mac, from sysfs on Linux)
+  ReconGps.I.start();
   if (defaultTargetPlatform == TargetPlatform.macOS) MacUsb.I = MacUsb(MacSerialBackend())..onStatus = m.changed;
   if (defaultTargetPlatform == TargetPlatform.linux) MacUsb.I = MacUsb(LinuxSerialBackend())..onStatus = m.changed;
-  // Linux: Bluetooth through BlueZ (bluez.dart), whose links outlive the app. Its links let go at
-  // the exit; and the board's link an earlier run left up (killed before it could let go: the
-  // phone kept off the Recon since) let go now. Nothing is taken: off at launch, as on the Mac.
   if (defaultTargetPlatform == TargetPlatform.linux) {
     _linuxLetGoAtExit();
     final io = BleIo.I;
     if (io is BluezIo) unawaited(io.releaseHeld(s.bleId));
   }
-  // a board plugged in or pulled out starts or stops its connection
   UsbLink.events?.listen((_) => Future.delayed(const Duration(milliseconds: 600), App.I.pick));
-  // the primary connection changes as connections come and go: follow it
   m.addListener(App.I.rewire);
-  // a desktop: not napped while a board is linked (a phone's LinkService keeps the app running)
   if (desktopApp) m.addListener(() => DeskKeep.I.linked((App.I.usb?.link.open ?? false) || (App.I.ble?.link.open ?? false)));
-  UsbLink.onLinkPacket = (p) => Fpv.I.feedBytes(p, from: 'usb'); // the C5 VRX's video over USB
-  Fpv.onFound = (d) => App.I.m.fpvFound(d.name, d.mhz, (d.level * 100).round(), lat: d.lat, lon: d.lon);
-  // the SDR's FPV flags (once a channel a minute): the alert, with WATCH on it
-  SdrState.onFpvAlert = (f) => App.I.m.sdrFpvFound(f.label, f.mhz.round(), f.db, () => sdrWatch(Board.I, f));
-  // the C5 runs the SDR or FPV, one at a time: which went off, a short toast (once, when a switch
-  // here and the Recon's C5USE line both say it)
-  SdrSession.onToast = (t) {
-    if (!App.I.m.toastedLately(t, withinS: 3)) App.I.m.toast(t);
-  };
-  Fpv.I.load(); // the finds (and their map pins) from before
-  // a DroneScout bridge listened for as it was left (off unless switched on: no Bluetooth asked
-  // for at launch otherwise)
-  if (bleHere) unawaited(DroneScout.I.open());
-  // the stored devices and detections now, not when a board or the dashboard first needs
-  // them: the Feed's counts include them, and an older version's file moves in at once
   unawaited(MeshStore.I.load());
-  Fpv.placeAt = (t) {
-    final f = Wardrive.I.whereAt(t);
-    if (f != null) return (f.lat, f.lon);
-    final h = App.I.m.nodes.values.where((n) => n.isHome && n.hasPos).firstOrNull;
-    return h == null ? null : (h.lat!, h.lon!);
-  };
-  // The feed's health, every 10 s, to a board on Bluetooth: it prints it on its USB
-  // console only (phonestat), so a freeze shows where it stopped, the link, the
-  // wardrive intake or the clock that decides what counts as live; and a firmware run's
-  // step (fw=sending:712B3C:47, fw=failed:712B3C:<why>, fw=idle).
-  // the app's last crash, if it had one: its line goes to the board's USB console with the
-  // first health report, so it can be read there (phonestat crash ...)
   final crash = await lastCrash();
   String? crashNote = crash == null ? null : crashSummary(crash);
   if (crashNote != null) debugPrint('last crash: $crashNote');
-  CarScreen.I.keepClock();
-  Timer.periodic(const Duration(minutes: 1), (_) => CarScreen.I.keepClock());
   Timer.periodic(const Duration(seconds: 10), (_) {
     final l = App.I.ble?.link;
     if (l is! BleLink || !l.open) return;
@@ -827,7 +596,7 @@ Future<void> main() async {
     final w = Wardrive.I, mm = App.I.m;
     final live = w.devices.values.where((d) => mm.now - d.last < 600).length;
     final db = MacDb.I;
-    final primary = switch (App.I.link) { Dashboard _ => 'dash', LocalMesh x when identical(x, App.I.ble) => 'ble', _ => 'usb' };
+    final primary = switch (App.I.link) { Dashboard _ => 'dash', LocalMesh x when identical(x, App.I.ble) => 'ble', LocalMesh x when identical(x, App.I.usb) => 'usb', _ => 'phone' };
     l.send('phonestat v=$appVersion primary=$primary rx=${l.linesIn} quiet=${l.silentFor.inSeconds}s '
         'wd_in=${w.ingested} wd_age=${(mm.now - w.lastLine).round()}s devs=${w.total} mem=${w.devices.length} live=$live '
         '${db == null ? 'db=off ' : 'macs=${db.macTotal} dbfail=${db.failed} '}'
@@ -846,54 +615,30 @@ Future<void> main() async {
     App.I.rewire();
     App.I.m.changed();
   };
-  // the Recon on the link, each time it comes: its S3's and its C5's builds against the app's
-  LocalMesh.onSelf = (mesh) => unawaited(ReconFw.I.check(mesh));
-  Board.I.onLiteFwReady = () {
-    unawaited(Board.I.syncBuzzCatsMask(Board.catMaskFromSettings(App.I.s)));
-    if (App.I.s.quickSilence && Board.I.buzzerOn != false) {
-      unawaited(Board.I.setAudio(buzzer: false, led: Board.I.ledOn ?? true));
-    }
-    unawaited(Board.I.send('blescan'));
-    unawaited(Board.I.send('det'));
-  };
   Wardrive.I.onSaved = (w) => m.toast('${w.label} saved');
-  // a desktop swapping itself for a new version: what waits is written before it quits (and on
-  // Linux its Bluetooth links let go: BlueZ would hold them past it)
   Updater.beforeRestart = () async {
     await Wardrive.I.flush();
     await MeshStore.I.flush();
     await FollowLog.I.flush();
     await BleIo.letGoAll();
   };
-  WdDevice.aliasOf = m.aliasOf; // wardrive shows the user's names first
-  // the database's side of the wardrive: which devices the watch rules flag (kept with each
-  // device, worked out again when the rules change), and what a search matches by name
+  WdDevice.aliasOf = m.aliasOf;
   Wardrive.ruleOf = (d) => matchWdRules(Watch.I.rules, mac: d.mac, name: d.name, maker: d.maker, mfr: d.mfr, svc: d.svc, wifi: d.isWifi);
   Wardrive.rulesKey = () => _fnv(jsonEncode([for (final r in Watch.I.rules) r.toJson()]));
   Watch.I.addListener(Wardrive.I.rulesChanged);
   Wardrive.nodeNameOf = m.nodeName;
-  // a flagged device a wardriver hears alerts; a remote wardriver's finds go where it is
   wireWardrive(m);
-  // following us, or staying around: each sighting of a detected device, where we were then
   wireFollow(m, s);
   Wardrive.macsNamed = (w) => [
     for (final e in m.aliases.entries)
       if ('${e.value['alias'] ?? ''}'.toLowerCase().contains(w)) e.key,
   ];
   runApp(const OnceSeen(child: OuiSpyApp()));
-  unawaited(DeskLinux.integrate()); // Linux: the app in the desktop's app list, with its icon
-  // the connections come up after the first frame: finding the dashboard on the network
-  // (4 s of discovery, then its timeouts when away from home) and reaching a board over
-  // Bluetooth held the app on its splash until they were done
+  unawaited(DeskLinux.integrate());
   unawaited(App.I.pick());
-  App.I.startBleLook(); // Bluetooth: the board picked, looked for while its link is down (never another)
-  if (defaultTargetPlatform == TargetPlatform.android) Timer.periodic(const Duration(seconds: 3), (_) => unawaited(App.I.lookUsb())); // (a car's alone)
-  if (defaultTargetPlatform == TargetPlatform.android) AutoDesk.I.start(); // a car's own screen, through Android Auto
-  // the Bluetooth adapter, live ([App.watchBle]); the Mac app waits until Bluetooth is switched on
+  App.I.startBleLook();
   if (!desktopApp || App.I.s.useBle) App.I.watchBle();
-  // the app in front or not: FPV and the SDR hold the Recon's C5 only while it is (app_front.dart)
   AppFront.I.follow();
-  // back to the front: a Bluetooth link that dropped while away reconnects now
   appResume = AppLifecycleListener(
     onResume: () {
       App.I.ble?.resumed();
@@ -901,16 +646,13 @@ Future<void> main() async {
       final l = App.I.ble?.link;
       if (l is BleLink) unawaited(l.resume());
       unawaited(App.I.lookBle());
-      unawaited(App.I.lookUsb(now: true)); // (Android asked whether to open the app for the Recon: a yes brings it back)
     },
-    // going to the background (it may be killed there): what waits is written now
     onHide: () {
       unawaited(Wardrive.I.flush());
       unawaited(MeshStore.I.flush());
       unawaited(FollowLog.I.flush());
     },
   );
-  // Updater disabled in OUI-SPY Lite.
 }
 
 /// Nothing until there is a screen to draw on, and [child] from then on.
@@ -938,7 +680,7 @@ class OuiSpyApp extends StatelessWidget {
       debugShowCheckedModeBanner: false,
       theme: buildTheme(),
       themeAnimationStyle: AnimationStyle.noAnimation,
-      builder: (context, child) => AutoKeys(child: CarScale(child: desktopApp ? FocusOutline(child: child!) : child!)),
+      builder: (context, child) => desktopApp ? FocusOutline(child: child!) : child!,
       home: home ?? const Shell(),
     ),
   );
@@ -1333,28 +1075,41 @@ class _ReconFrameState extends State<ReconFrame> {
                         style: TextStyle(fontFamily: sans, color: C.text, fontSize: 17, fontWeight: FontWeight.w600, letterSpacing: -0.2),
                       ),
                       const SizedBox(width: 10),
-                      InkWell(
-                        borderRadius: BorderRadius.circular(3),
-                        onTap: connected ? () => _openLiveTail(context) : () => liteTab.value = 2,
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                          decoration: BoxDecoration(
-                            color: C.panel,
+                      Expanded(
+                        child: Align(
+                          alignment: Alignment.centerLeft,
+                          child: InkWell(
                             borderRadius: BorderRadius.circular(3),
-                            border: Border.all(color: C.line),
-                          ),
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Container(width: 6, height: 6, decoration: BoxDecoration(color: dotColor, shape: BoxShape.circle)),
-                              const SizedBox(width: 6),
-                              Text(statusText, style: const TextStyle(fontFamily: sans, color: C.soft, fontSize: 12, fontWeight: FontWeight.w500)),
-                            ],
+                            onTap: connected ? () => _openLiveTail(context) : () => liteTab.value = 2,
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                              decoration: BoxDecoration(
+                                color: C.panel,
+                                borderRadius: BorderRadius.circular(3),
+                                border: Border.all(color: C.line),
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Container(width: 6, height: 6, decoration: BoxDecoration(color: dotColor, shape: BoxShape.circle)),
+                                  const SizedBox(width: 6),
+                                  Flexible(
+                                    child: Text(
+                                      statusText,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(fontFamily: sans, color: C.soft, fontSize: 12, fontWeight: FontWeight.w500),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
                           ),
                         ),
                       ),
+                      const SizedBox(width: 4),
                     ],
-                    const Spacer(),
+                    if (widget.leading != null) const Spacer(),
                     if (widget.trailing != null)
                       widget.trailing!
                     else if (widget.leading == null) ...[
@@ -1544,9 +1299,7 @@ class BarPage extends StatelessWidget {
   final Widget body;
 
   @override
-  Widget build(BuildContext context) => CarScreen.I.on
-      ? ReconPage(title: title, actions: actions, body: body)
-      : Scaffold(appBar: AppBar(title: Text(title, style: style), actions: actions), body: body);
+  Widget build(BuildContext context) => ReconPage(title: title, actions: actions, body: body);
 }
 
 /// The width a desktop gives a page of rows ([ReconPage.maxWidth]).
@@ -1629,28 +1382,16 @@ Widget countBadge(int n, Color c, {Color ink = Colors.white}) => Container(
 /// The route name of the Settings page ([openSettings]): the header leaves its gear off there.
 const settingsRoute = 'settings';
 
-/// Settings and Alerts each open once. Opening one that is open already closes the pages above
-/// it and shows it again, never a second copy on top (public issue 5, "Infinite settings menus":
-/// every tap of the gear on Settings opened Settings again, and back had to undo each one).
-final _openOnce = <String, Route<void>>{};
-
-void _openOnly(BuildContext context, String name, Widget page) {
-  final nav = Navigator.of(context);
-  final open = _openOnce[name];
-  if (open != null && open.isActive && open.navigator == nav) {
-    nav.popUntil((r) => r == open || r.isFirst);
-    return;
-  }
-  final route = MaterialPageRoute<void>(settings: RouteSettings(name: name), builder: (_) => page);
-  _openOnce[name] = route;
-  nav.push(route);
-}
-
 void openSettings(BuildContext context) {
   Navigator.of(context).popUntil((r) => r.isFirst);
   liteTab.value = 2;
 }
-void openAlerts(BuildContext context) => _openOnly(context, 'alerts', const AlertsView());
+
+void openAlerts(BuildContext context) {
+  Navigator.of(context).popUntil((r) => r.isFirst);
+  trackSegment.value = 0;
+  liteTab.value = 0;
+}
 
 class _AlertBanner extends StatelessWidget {
   const _AlertBanner({required this.pulse});

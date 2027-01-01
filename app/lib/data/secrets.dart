@@ -62,10 +62,8 @@ class Secrets {
     return 'No keyring on this computer (the Secret Service that GNOME Keyring or KWallet runs), so a login typed here lasts only until the app quits. With one running and unlocked, save the login once more.';
   }
 
-  /// A login the store would not take stays in the plain preferences rather than be lost: a
-  /// phone's or a Mac's store fails only for a restored backup. Not on Linux, where it fails for
-  /// want of a keyring, and the preferences file would hold the login readable on the disk.
-  static bool get plainFallback => defaultTargetPlatform != TargetPlatform.linux;
+  /// Never fall back to unencrypted SharedPreferences on any platform.
+  static bool get plainFallback => false;
 
   /// Linux: the keyring stayed locked when a login was asked of it (the person cancelled the
   /// desktop's unlock prompt): no read asks it again this run, so the app opens with one prompt,
@@ -111,6 +109,13 @@ class Secrets {
       if (declined) throw PlatformException(code: 'KeyringLocked', message: 'the keyring stayed locked when the app asked earlier');
       v = await from.read(key: key);
     } catch (e) {
+      // Recover unreadable Android Keystore entries (e.g. after backup restore) by dropping them.
+      if (defaultTargetPlatform == TargetPlatform.android && e is PlatformException) {
+        try {
+          await from.delete(key: key);
+        } catch (_) {}
+        return null;
+      }
       _missed(e, key);
       rethrow;
     }
@@ -161,18 +166,15 @@ class Secrets {
     }
   }
 
-  /// Keeps [value] as [key] ('' takes it away), and none of it in [prefs] under [old]. Should
-  /// the store fail, it stays in the preferences rather than be lost ([plainFallback]; on Linux
-  /// it lasts until the app quits, the caller holding it).
+  /// Keeps [value] as [key] ('' takes it away), and clears any legacy plaintext copy in [prefs]
+  /// under [old]. Rethrows on non-empty store failure so callers surface the error instead of
+  /// silently claiming the secret was saved.
   static Future<void> write(SharedPreferences prefs, String key, String value, {required String old}) async {
     try {
       await put(store, key, value);
     } catch (e) {
-      if (value.isEmpty || !plainFallback) {
-        await prefs.remove(old);
-      } else {
-        await prefs.setString(old, value);
-      }
+      await prefs.remove(old);
+      if (value.isNotEmpty) rethrow;
       return;
     }
     await prefs.remove(old);

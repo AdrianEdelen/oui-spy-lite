@@ -23,7 +23,6 @@ import 'package:usb_serial/usb_serial.dart';
 
 import 'car_screen.dart' show CarScreen;
 import 'mac_serial.dart';
-import 'steady.dart';
 
 /// A board on USB can be reached here: Android (USB OTG), the Mac and Linux. Not an iPhone: iOS
 /// lets no app open a USB serial port (a board on its USB-C or Lightning port is not reachable),
@@ -41,12 +40,21 @@ const usbNotOnIphone = 'iOS lets no app reach a board on the iPhone\'s USB port:
 /// USB, and on an iPhone ([usbHere]) Bluetooth alone.
 String get boardLinks => usbHere ? 'Bluetooth or USB' : 'Bluetooth';
 
+/// Rejects embedded CR/LF/NUL characters that could inject extra console commands.
+void assertSingleLineCmd(String line) {
+  if (line.contains('\n') || line.contains('\r') || line.contains('\x00')) {
+    throw ArgumentError('Command contains control characters');
+  }
+}
+
 /// A node's console, as lines. USB today; BLE implements the same.
 abstract class LineLink {
   String get name;
   bool get open;
   Stream<String> get lines;
   Stream<bool> get state;
+  bool get suppressWatchdog => false;
+  set suppressWatchdog(bool v) {}
   Future<bool> start();
   Future<void> stop();
   Future<void> send(String line);
@@ -181,9 +189,18 @@ class UsbLink implements LineLink {
   final _lines = StreamController<String>.broadcast();
   final _state = StreamController<bool>.broadcast();
   Timer? _watch;
-  DateTime _heard = timeNow();
+  final _heardWatch = Stopwatch();
+  bool _suppressWatchdog = false;
   bool _want = false;
   Future<bool>? _opening; // an open in flight (it may sit on Android's permission dialog)
+
+  @override
+  bool get suppressWatchdog => _suppressWatchdog;
+  @override
+  set suppressWatchdog(bool v) {
+    _suppressWatchdog = v;
+    if (!v && _port != null) _heardWatch..reset()..start();
+  }
 
   /// Where the connection stands, in words, for the screens that wait on it.
   String status = 'starting';
@@ -243,14 +260,14 @@ class UsbLink implements LineLink {
     _want = true;
     final ok = await _open();
     _watch ??= Timer.periodic(const Duration(seconds: 3), (_) async {
-      if (!_want || _opening != null) return;
+      if (!_want || _opening != null || _suppressWatchdog) return;
       if (_port == null && _rest > 0) {
         _rest--;
         return;
       }
       // a receiver sends its status many times a second: silent 4 s and it is stuck
       final quiet = sawLinkPacket ? 4 : 12;
-      if (_port == null || timeNow().difference(_heard).inSeconds > quiet) {
+      if (_port == null || _heardWatch.elapsed.inSeconds > quiet) {
         if (_port != null) status = 'silent: reconnecting';
         await _close();
         await _open();
@@ -278,7 +295,7 @@ class UsbLink implements LineLink {
       }
       _port = p;
       _rest = _failed = 0;
-      _heard = timeNow();
+      _heardWatch..reset()..start();
       _sub = p.input.listen(_rx, onDone: () => _close(), onError: (_) => _close());
       // the first line written after opening is lost: a blank one goes first
       await p.write(Uint8List.fromList([10]));
@@ -324,7 +341,7 @@ class UsbLink implements LineLink {
   });
 
   void _rx(Uint8List data) {
-    _heard = timeNow();
+    _heardWatch..reset()..start();
     _demux.feed(data);
   }
 
@@ -350,6 +367,7 @@ class UsbLink implements LineLink {
 
   @override
   Future<void> send(String line) async {
+    assertSingleLineCmd(line);
     final p = _port;
     if (p == null) return;
     await p.write(Uint8List.fromList(utf8.encode('${line.trim()}\n')));

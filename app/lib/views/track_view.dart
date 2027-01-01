@@ -148,14 +148,29 @@ class _TrackViewState extends State<TrackView> {
   final _search = TextEditingController();
   bool _busy = false;
 
+  void _onTrackSegment() {
+    final target = trackSegment.value.clamp(0, 1);
+    if (target != _seg && mounted) {
+      setState(() => _seg = target);
+    }
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _seg = trackSegment.value.clamp(0, 1);
+    trackSegment.addListener(_onTrackSegment);
+  }
+
   @override
   void dispose() {
+    trackSegment.removeListener(_onTrackSegment);
     _search.dispose();
     super.dispose();
   }
 
   Future<void> _toggleTrack() async {
-    if (_busy) return;
+    if (_busy || !Board.I.attached || Board.I.ctl.wdOn == null) return;
     final target = !Board.I.isTracking;
     setState(() => _busy = true);
     try {
@@ -176,7 +191,11 @@ class _TrackViewState extends State<TrackView> {
       liteTab.value = 2;
       return;
     }
-    int vol = (b.buzzVol ?? 45).clamp(0, 100);
+    if (b.buzzVol == null) {
+      App.I.m.toast('Waiting for board volume report...');
+      return;
+    }
+    int vol = b.buzzVol!.clamp(0, 100);
     bool busy = false;
     showSheet(
       context: context,
@@ -213,17 +232,20 @@ class _TrackViewState extends State<TrackView> {
                             vol = target;
                             busy = true;
                           });
-                          final res = await b.setBuzzVol(target, pip: true);
-                          if (res.ok) {
-                            App.I.m.toast('Board volume set to ${b.buzzVol ?? target}% (confirmed)');
-                          } else {
-                            App.I.m.toast('Board did not confirm volume: ${res.error}');
-                          }
-                          if (c.mounted) {
-                            setSheet(() {
-                              busy = false;
-                              vol = (b.buzzVol ?? 45).clamp(0, 100);
-                            });
+                          try {
+                            final res = await b.setBuzzVol(target, pip: true);
+                            if (res.ok) {
+                              App.I.m.toast('Board volume set to ${b.buzzVol ?? target}% (confirmed)');
+                            } else {
+                              App.I.m.toast('Board did not confirm volume: ${res.error}');
+                            }
+                          } finally {
+                            if (c.mounted) {
+                              setSheet(() {
+                                busy = false;
+                                if (b.buzzVol != null) vol = b.buzzVol!.clamp(0, 100);
+                              });
+                            }
                           }
                         },
                 ),
@@ -232,6 +254,9 @@ class _TrackViewState extends State<TrackView> {
                   children: [
                     Expanded(
                       child: Btn('Test Flock', icon: Ph.videoCamera, onTap: () async {
+                        if (b.buzzerOn == false || (b.buzzVol ?? 0) == 0) {
+                          App.I.m.toast(b.buzzerOn == false ? 'Board buzzer is muted — unmute to hear it' : 'Board buzzer volume is 0%');
+                        }
                         final res = await b.testBoardBeep('flock');
                         if (!res.ok) App.I.m.toast('Board did not confirm test: ${res.error}');
                       }),
@@ -239,6 +264,9 @@ class _TrackViewState extends State<TrackView> {
                     const SizedBox(width: 8),
                     Expanded(
                       child: Btn('Test Police', icon: Ph.shieldWarning, onTap: () async {
+                        if (b.buzzerOn == false || (b.buzzVol ?? 0) == 0) {
+                          App.I.m.toast(b.buzzerOn == false ? 'Board buzzer is muted — unmute to hear it' : 'Board buzzer volume is 0%');
+                        }
                         final res = await b.testBoardBeep('police');
                         if (!res.ok) App.I.m.toast('Board did not confirm test: ${res.error}');
                       }),
@@ -246,6 +274,9 @@ class _TrackViewState extends State<TrackView> {
                     const SizedBox(width: 8),
                     Expanded(
                       child: Btn('Test Follow', icon: Ph.warning, color: C.red, onTap: () async {
+                        if (b.buzzerOn == false || (b.buzzVol ?? 0) == 0) {
+                          App.I.m.toast(b.buzzerOn == false ? 'Board buzzer is muted — unmute to hear it' : 'Board buzzer volume is 0%');
+                        }
                         final res = await b.testBoardBeep('follow');
                         if (!res.ok) App.I.m.toast('Board did not confirm test: ${res.error}');
                       }),
@@ -283,6 +314,9 @@ class _TrackViewState extends State<TrackView> {
         final via = b.viaLabel;
         final followers = FollowLog.I.followingSince(clockNow() - 3600);
         final signals = mergedSignals(m, wd);
+        final silenceText = !connected || s.pendingBoardSilence == true
+            ? 'Phone silenced — board will silence on connect. Tap to unmute.'
+            : 'Silenced — phone alerts & board buzzer are muted. Tap to unmute.';
 
         return Column(
           children: [
@@ -295,16 +329,16 @@ class _TrackViewState extends State<TrackView> {
                 child: InkWell(
                   borderRadius: BorderRadius.circular(4),
                   onTap: () => unawaited(setQuickSilence(false)),
-                  child: const Padding(
-                    padding: EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
                     child: Row(
                       children: [
-                        Icon(Ph.speakerSlash, size: 16, color: C.red),
-                        SizedBox(width: 8),
+                        const Icon(Ph.speakerSlash, size: 16, color: C.red),
+                        const SizedBox(width: 8),
                         Expanded(
                           child: Text(
-                            'Silenced — phone alerts & board buzzer are muted. Tap to unmute.',
-                            style: TextStyle(fontFamily: sans, color: C.text, fontSize: 12.5, fontWeight: FontWeight.w500),
+                            silenceText,
+                            style: const TextStyle(fontFamily: sans, color: C.text, fontSize: 12.5, fontWeight: FontWeight.w500),
                           ),
                         ),
                       ],
@@ -317,7 +351,10 @@ class _TrackViewState extends State<TrackView> {
               padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
               child: Seg<int>(
                 value: _seg,
-                onChanged: (v) => setState(() => _seg = v),
+                onChanged: (v) {
+                  trackSegment.value = v;
+                  setState(() => _seg = v);
+                },
                 items: [
                   (0, 'Alerts (${m.alerts.length})'),
                   (1, 'All Signals (${signals.length})'),
@@ -334,6 +371,7 @@ class _TrackViewState extends State<TrackView> {
   Widget _trackingCard(bool connected, bool tracking, String via, Board b, Model m, int signalCount) {
     if (!connected) {
       final s = App.I.s;
+      final localSession = Wardrive.I.current != null;
       final hint = (s.useBle && s.bleName.isNotEmpty)
           ? 'Saved board: ${s.bleName} (offline). Power it on to reconnect over Bluetooth, or plug in via USB.'
           : 'Connect over Bluetooth or USB to start scanning and GPS logging.';
@@ -353,12 +391,28 @@ class _TrackViewState extends State<TrackView> {
             Text(hint, style: T.meta),
             const SizedBox(height: 12),
             Btn('Connect Board', icon: Ph.bluetooth, kind: BtnKind.filled, expand: true, onTap: () => liteTab.value = 2),
+            if (localSession) ...[
+              const SizedBox(height: 8),
+              Btn(
+                'Stop Local Session',
+                icon: Ph.stop,
+                color: C.amber,
+                kind: BtnKind.tonal,
+                expand: true,
+                onTap: () {
+                  Board.I.stopLocalTrackingOffline();
+                  App.I.m.toast('Local session saved');
+                },
+              ),
+            ],
           ],
         ),
       );
     }
 
-    final volText = b.hasLiteFw ? '${b.buzzVol ?? 0}%' : 'Stock FW';
+    final wdKnown = b.ctl.wdOn != null;
+    final statusTitle = !wdKnown ? 'Syncing...' : (tracking ? 'Tracking' : 'Paused');
+    final volText = !b.hasLiteFw ? 'Stock FW' : (b.buzzVol == null ? '--' : '${b.buzzVol}%');
     return Panel(
       margin: const EdgeInsets.fromLTRB(16, 12, 16, 4),
       padding: EdgeInsets.zero,
@@ -375,12 +429,15 @@ class _TrackViewState extends State<TrackView> {
                     Container(
                       width: 8,
                       height: 8,
-                      decoration: BoxDecoration(color: tracking ? C.green : C.muted, shape: BoxShape.circle),
+                      decoration: BoxDecoration(
+                        color: !wdKnown ? C.amber : (tracking ? C.green : C.muted),
+                        shape: BoxShape.circle,
+                      ),
                     ),
                     const SizedBox(width: 8),
                     Expanded(
                       child: Text(
-                        tracking ? 'Tracking' : 'Paused',
+                        statusTitle,
                         style: const TextStyle(fontFamily: sans, color: C.text, fontSize: 15, fontWeight: FontWeight.w600),
                       ),
                     ),
@@ -393,14 +450,16 @@ class _TrackViewState extends State<TrackView> {
                 Btn(
                   _busy
                       ? 'Working...'
+                      : !wdKnown
+                      ? 'Syncing board state...'
                       : tracking
                       ? 'Pause Tracking'
                       : 'Start Tracking',
-                  icon: tracking ? Ph.pause : Ph.play,
-                  color: tracking ? C.amber : C.green,
+                  icon: !wdKnown ? Ph.arrowsClockwise : (tracking ? Ph.pause : Ph.play),
+                  color: !wdKnown ? C.muted : (tracking ? C.amber : C.green),
                   kind: tracking ? BtnKind.tonal : BtnKind.filled,
                   expand: true,
-                  onTap: _busy ? null : _toggleTrack,
+                  onTap: (_busy || !wdKnown) ? null : _toggleTrack,
                 ),
               ],
             ),
@@ -511,64 +570,84 @@ class _TrackViewState extends State<TrackView> {
         ),
       );
     }
-    return ListView.separated(
-      padding: const EdgeInsets.only(bottom: 24),
-      itemCount: m.alerts.length,
-      separatorBuilder: (_, _) => const Divider(indent: 64, color: C.line),
-      itemBuilder: (context, i) {
-        final a = m.alerts[i];
-        final d = a.det;
-        final k = d.mac.toUpperCase();
-        final (icon, color, what) = alertMetaOf(a);
-        final muted = m.muted.contains(k);
-        final known = s.knownDevices.contains(k);
-        final mine = s.followMine.contains(k);
-        return InkWell(
-          onTap: () => openDevice(context, d.mac),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+    return Column(
+      children: [
+        if (m.alertsUnacked > 0)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 12, 4),
             child: Row(
               children: [
-                IconTile(icon, muted ? C.muted : color, size: 36),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        children: [
-                          Expanded(
-                            child: Text(
-                              deviceTitle(d.mac, d.descr),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(fontFamily: sans, color: muted ? C.muted : C.text, fontSize: 14.5, fontWeight: FontWeight.w500),
-                            ),
-                          ),
-                          if (mine) ...[const SizedBox(width: 6), const Tag('Mine', color: C.green)],
-                          if (known) ...[const SizedBox(width: 6), const Tag('Known', color: C.teal)],
-                        ],
-                      ),
-                      const SizedBox(height: 2),
-                      Text(
-                        '$what · ${d.rssi != null ? '${d.rssi} dBm · ' : ''}${ago(d.ts)}',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: T.meta,
-                      ),
-                    ],
-                  ),
-                ),
-                IconButton(
-                  tooltip: muted ? 'Unmute device' : 'Mute device',
-                  icon: Icon(muted ? Ph.bellSlash : Ph.bell, size: 19, color: muted ? C.red : C.muted),
-                  onPressed: () => _toggleMute(d.mac),
+                Text('${m.alertsUnacked} unacknowledged', style: T.meta),
+                const Spacer(),
+                TextButton(
+                  onPressed: m.ackAlerts,
+                  child: const Text('Dismiss', style: TextStyle(fontFamily: sans, fontWeight: FontWeight.w600)),
                 ),
               ],
             ),
           ),
-        );
-      },
+        Expanded(
+          child: ListView.separated(
+            padding: const EdgeInsets.only(bottom: 24),
+            itemCount: m.alerts.length,
+            separatorBuilder: (_, _) => const Divider(indent: 64, color: C.line),
+            itemBuilder: (context, i) {
+              final a = m.alerts[i];
+              final d = a.det;
+              final k = d.mac.toUpperCase();
+              final (icon, color, what) = alertMetaOf(a);
+              final muted = m.muted.contains(k);
+              final known = s.knownDevices.contains(k);
+              final mine = s.followMine.contains(k);
+              return InkWell(
+                onTap: () => openDevice(context, d.mac),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+                  child: Row(
+                    children: [
+                      IconTile(icon, muted ? C.muted : color, size: 36),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Row(
+                              children: [
+                                Expanded(
+                                  child: Text(
+                                    deviceTitle(d.mac, d.descr),
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(fontFamily: sans, color: muted ? C.muted : C.text, fontSize: 14.5, fontWeight: FontWeight.w500),
+                                  ),
+                                ),
+                                if (mine) ...[const SizedBox(width: 6), const Tag('Mine', color: C.green)],
+                                if (known) ...[const SizedBox(width: 6), const Tag('Known', color: C.teal)],
+                              ],
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              '$what · ${d.rssi != null ? '${d.rssi} dBm · ' : ''}${ago(d.ts)}',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: T.meta,
+                            ),
+                          ],
+                        ),
+                      ),
+                      IconButton(
+                        tooltip: muted ? 'Unmute device' : 'Mute device',
+                        icon: Icon(muted ? Ph.bellSlash : Ph.bell, size: 19, color: muted ? C.red : C.muted),
+                        onPressed: () => _toggleMute(d.mac),
+                      ),
+                    ],
+                  ),
+                ),
+              );
+            },
+          ),
+        ),
+      ],
     );
   }
 

@@ -8,8 +8,7 @@ import '../data/blue_modes.dart';
 import '../data/firmware.dart';
 import '../data/repo_firmware.dart';
 import '../data/settings.dart';
-import '../data/sounds.dart';
-import '../data/tones.dart';
+import '../data/signatures.dart' show litePresets;
 import '../main.dart';
 import '../theme.dart';
 import 'common.dart';
@@ -17,11 +16,12 @@ import 'console_view.dart';
 import 'doctor_view.dart';
 import 'follow_view.dart' show FollowSettings, setFollowMine, setKnownDevice;
 import 'lite_firmware_view.dart';
-import 'node_filters_view.dart' show openSignatures;
+import 'lite_signatures_view.dart';
 import 'pairing_pin.dart';
 import 'saved_maps_view.dart';
 
-/// Tab 2: Single consolidated Settings screen — zero duplicated menus.
+/// Tab 2: Single consolidated Settings screen split cleanly into
+/// Connection, OUI-SPY Board (live hardware only), This Phone (local only), and Appearance.
 class LiteSettingsView extends StatefulWidget {
   const LiteSettingsView({super.key});
 
@@ -30,16 +30,17 @@ class LiteSettingsView extends StatefulWidget {
 }
 
 class _LiteSettingsViewState extends State<LiteSettingsView> {
-  double? _volDraft;
+  double? _boardVolDraft;
+  double? _phoneVolDraft;
   String _bundledBuild = '';
   String _cachedTag = '';
-  bool _advancedOpen = false;
+  bool _boardAdvancedOpen = false;
+  bool _phoneCatsOpen = false;
   String _presetBusy = '';
   bool _audioBusy = false;
   bool _volBusy = false;
   bool _bleScanBusy = false;
   String _catBusy = '';
-  String _modeBusy = '';
 
   Settings get s => App.I.s;
 
@@ -60,17 +61,13 @@ class _LiteSettingsViewState extends State<LiteSettingsView> {
       if (!mounted || c == null) return;
       setState(() => _cachedTag = '${c.meta['tag'] ?? ''}');
     });
-    if (Board.I.attached && Board.I.unified) {
-      unawaited(Board.I.send('det'));
-      unawaited(Board.I.send('blescan'));
-    }
   }
 
   Future<void> _setAudio({bool? buzzer, bool? led}) async {
     final b = Board.I;
-    if (_audioBusy || !b.attached) return;
-    final nextBuz = buzzer ?? b.buzzerOn ?? true;
-    final nextLed = led ?? b.ledOn ?? true;
+    if (_audioBusy || !b.attached || b.buzzerOn == null || b.ledOn == null) return;
+    final nextBuz = buzzer ?? b.buzzerOn!;
+    final nextLed = led ?? b.ledOn!;
     setState(() => _audioBusy = true);
     try {
       final res = await b.setAudio(buzzer: nextBuz, led: nextLed);
@@ -81,6 +78,7 @@ class _LiteSettingsViewState extends State<LiteSettingsView> {
       if (buzzer == true && s.quickSilence) {
         s.quickSilence = false;
         s.preSilenceBoardBuzzer = null;
+        s.pendingBoardSilence = null;
         App.I.m.setMuteAll(false);
         await s.save();
       }
@@ -159,10 +157,7 @@ class _LiteSettingsViewState extends State<LiteSettingsView> {
   }
 
   Future<void> _togglePreset(String id, bool currentlyOn) async {
-    if (!Board.I.attached) {
-      App.I.m.toast('Connect your OUI-SPY first');
-      return;
-    }
+    if (!Board.I.attached || _presetBusy.isNotEmpty) return;
     setState(() => _presetBusy = id);
     try {
       final res = await Board.I.detSetPresetChecked(id, !currentlyOn);
@@ -174,6 +169,22 @@ class _LiteSettingsViewState extends State<LiteSettingsView> {
       }
     } finally {
       if (mounted) setState(() => _presetBusy = '');
+    }
+  }
+
+  Future<void> _toggleBoardCat(String cat, String label, bool nextOn) async {
+    final b = Board.I;
+    if (!b.attached || !b.hasLiteFw || _catBusy.isNotEmpty) return;
+    setState(() => _catBusy = cat);
+    try {
+      final res = await b.setBuzzCat(cat, nextOn);
+      if (!res.ok) {
+        App.I.m.toast('Board did not confirm $label: ${res.error}');
+        return;
+      }
+      App.I.m.toast('Board $label ${nextOn ? 'on' : 'muted'} (confirmed)');
+    } finally {
+      if (mounted) setState(() => _catBusy = '');
     }
   }
 
@@ -276,7 +287,7 @@ class _LiteSettingsViewState extends State<LiteSettingsView> {
     if (mounted) setState(() => _cachedTag = '${c?.meta['tag'] ?? ''}');
   }
 
-  bool _catVal(String cat) => switch (cat) {
+  bool _phoneCatVal(String cat) => switch (cat) {
     'flock' => s.sndFlock,
     'police' => s.sndPolice,
     'glasses' => s.sndGlasses,
@@ -286,7 +297,7 @@ class _LiteSettingsViewState extends State<LiteSettingsView> {
     _ => s.sndHit,
   };
 
-  void _saveCatLocal(String cat, bool v) {
+  void _setPhoneCat(String cat, bool v) {
     switch (cat) {
       case 'flock':
         s.sndFlock = v;
@@ -303,28 +314,7 @@ class _LiteSettingsViewState extends State<LiteSettingsView> {
       default:
         s.sndHit = v;
     }
-    s.save();
-  }
-
-  Future<void> _setCatVal(String cat, String label, bool v) async {
-    final b = Board.I;
-    if (b.attached && b.hasLiteFw) {
-      if (_catBusy.isNotEmpty) return;
-      setState(() => _catBusy = cat);
-      try {
-        final res = await b.setBuzzCat(cat, v);
-        if (!res.ok) {
-          App.I.m.toast('Board did not confirm $label: ${res.error}');
-          return;
-        }
-        _saveCatLocal(cat, v);
-        App.I.m.toast('$label ${v ? 'unmuted' : 'muted'} (confirmed)');
-      } finally {
-        if (mounted) setState(() => _catBusy = '');
-      }
-      return;
-    }
-    _saveCatLocal(cat, v);
+    unawaited(s.save());
     setState(() {});
   }
 
@@ -335,34 +325,23 @@ class _LiteSettingsViewState extends State<LiteSettingsView> {
       builder: (context, _) {
         final b = Board.I;
         final connected = b.attached;
-        final buzzerOn = b.buzzerOn ?? true;
-        final ledOn = b.ledOn ?? true;
         final bleConnected = App.I.ble?.link.open ?? false;
         final usbConnected = App.I.onCable;
-        final vol = (_volDraft ?? (b.buzzVol ?? 45).toDouble()).clamp(0.0, 100.0);
-        final fwMatches = b.firmware.isNotEmpty && _bundledBuild.isNotEmpty && b.firmware.contains(_bundledBuild);
+        final fwMatches = b.firmware.isNotEmpty && _bundledBuild.isNotEmpty && fwIsCurrent(b.firmware, _bundledBuild);
+        final audioKnown = b.buzzerOn != null && b.ledOn != null;
+        final hasPresets = b.ctl.det['presets'] is Map;
 
-        final cats = <(String, String, IconData, Color, Sfx)>[
-          ('flock', 'Flock / ALPR camera', Ph.videoCamera, C.red, Sfx.flock),
-          ('police', 'Police / body cam', Ph.shieldWarning, C.amber, Sfx.police),
-          ('glasses', 'Smart glasses / wearable', Ph.eyeglasses, C.violet, Sfx.glasses),
-          ('tracker', 'Item tracker', Ph.tag, C.orange, Sfx.tracker),
-          ('follow', 'Following you', Ph.warning, C.red, Sfx.follow),
-          ('drone', 'Drone (Remote ID)', Ph.drone, C.sky, Sfx.drone),
-          ('hit', 'Other hits', Ph.broadcast, C.accent, Sfx.hit),
-        ];
-
-        const presetList = <(String, String)>[
+        const boardCats = <(String, String)>[
           ('flock', 'Flock / ALPR'),
           ('police', 'Police'),
-          ('axon', 'Axon'),
-          ('meta', 'Meta glasses'),
-          ('wearables', 'Wearables'),
-          ('trackers', 'Trackers'),
-          ('drones', 'Drones'),
-          ('flipper', 'Flipper'),
-          ('vehicles', 'Vehicles'),
+          ('glasses', 'Glasses'),
+          ('tracker', 'Tracker'),
+          ('follow', 'Following'),
+          ('drone', 'Drone'),
+          ('hit', 'Other'),
         ];
+
+        final phoneVol = (_phoneVolDraft ?? s.volume.clamp(20, 100).toDouble()).clamp(20.0, 100.0);
 
         return ListView(
           padding: const EdgeInsets.only(bottom: 32),
@@ -383,6 +362,10 @@ class _LiteSettingsViewState extends State<LiteSettingsView> {
                   trailing: Switch(
                     value: s.useBle,
                     onChanged: (v) async {
+                      if (v && s.bleId.isEmpty) {
+                        await _pickBle();
+                        return;
+                      }
                       s.useBle = v;
                       await s.save();
                       await App.I.pick();
@@ -415,90 +398,345 @@ class _LiteSettingsViewState extends State<LiteSettingsView> {
               ],
             ),
 
-            // ---- Buzzer & Alert Sounds ----
+            // ---- OUI-SPY Board (live hardware only) ----
             Group(
-              title: 'Buzzer & Alert Sounds',
+              title: 'OUI-SPY Board',
               children: [
-                Tile(
-                  icon: Ph.speakerHigh,
-                  color: buzzerOn ? C.accent : C.muted,
-                  title: 'Board Buzzer',
-                  subtitle: Text(connected ? 'Hardware piezo on the OUI-SPY' : 'Connect board to toggle', style: T.meta),
-                  trailing: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      if (_audioBusy) ...[_spinner(), const SizedBox(width: 8)],
-                      Switch(
-                        value: buzzerOn,
-                        onChanged: connected && !_audioBusy ? (v) => unawaited(_setAudio(buzzer: v)) : null,
-                      ),
-                    ],
-                  ),
-                ),
                 if (!connected)
-                  Tile(
-                    icon: Ph.slidersHorizontal,
-                    color: C.muted,
-                    title: 'Board Buzzer Volume',
-                    subtitle: const Text('Connect board to adjust', style: T.meta),
-                    trailing: Text('--', style: T.code.copyWith(color: C.muted)),
-                  )
-                else if (!b.hasLiteFw)
-                  Tile(
-                    icon: Ph.slidersHorizontal,
-                    color: C.amber,
-                    title: 'Board Buzzer Volume',
-                    subtitle: const Text('Install OUI-SPY Lite firmware for more features', style: T.meta),
-                    trailing: const Tag('Install', color: C.amber),
-                    onTap: _openFirmware,
-                  )
-                else
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                  const Padding(
+                    padding: EdgeInsets.fromLTRB(16, 12, 16, 12),
+                    child: Row(
                       children: [
-                        Row(
-                          children: [
-                            const Expanded(child: Text('Board Buzzer Volume', style: T.row)),
-                            if (_volBusy) ...[_spinner(), const SizedBox(width: 8)],
-                            Text('${vol.round()}%', style: T.code.copyWith(color: C.text)),
-                          ],
+                        Icon(Ph.plugs, size: 17, color: C.muted),
+                        SizedBox(width: 10),
+                        Expanded(
+                          child: Text(
+                            'Board offline — connect over Bluetooth or USB to edit board settings.',
+                            style: T.meta,
+                          ),
                         ),
-                        Slider(
-                          value: vol,
-                          min: 0,
-                          max: 100,
-                          divisions: 20,
-                          onChanged: _volBusy ? null : (v) => setState(() => _volDraft = v),
-                          onChangeEnd: _volBusy
-                              ? null
-                              : (v) async {
-                                  final target = v.round();
-                                  setState(() {
-                                    _volDraft = v;
-                                    _volBusy = true;
-                                  });
-                                  try {
-                                    final res = await b.setBuzzVol(target, pip: true);
-                                    App.I.m.toast(
-                                      res.ok
-                                          ? 'Board volume set to ${b.buzzVol ?? target}% (confirmed)'
-                                          : 'Board did not confirm volume: ${res.error}',
-                                    );
-                                  } finally {
-                                    if (mounted) {
-                                      setState(() {
-                                        _volBusy = false;
-                                        _volDraft = null;
-                                      });
-                                    }
-                                  }
-                                },
+                      ],
+                    ),
+                  )
+                else ...[
+                  Tile(
+                    icon: Ph.speakerHigh,
+                    color: b.buzzerOn == true ? C.accent : C.muted,
+                    title: 'Board Buzzer',
+                    subtitle: Text(
+                      b.buzzerOn == null ? 'Syncing from board...' : 'Hardware piezo on the OUI-SPY',
+                      style: T.meta,
+                    ),
+                    trailing: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        if (_audioBusy) ...[_spinner(), const SizedBox(width: 8)],
+                        Switch(
+                          value: b.buzzerOn ?? false,
+                          onChanged: audioKnown && !_audioBusy ? (v) => unawaited(_setAudio(buzzer: v)) : null,
                         ),
                       ],
                     ),
                   ),
+                  Tile(
+                    icon: Ph.lightbulb,
+                    color: b.ledOn == true ? C.amber : C.muted,
+                    title: 'Alert LED',
+                    subtitle: Text(
+                      b.ledOn == null ? 'Syncing from board...' : 'On-board status LED for detections',
+                      style: T.meta,
+                    ),
+                    trailing: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        if (_audioBusy) ...[_spinner(), const SizedBox(width: 8)],
+                        Switch(
+                          value: b.ledOn ?? false,
+                          onChanged: audioKnown && !_audioBusy ? (v) => unawaited(_setAudio(led: v)) : null,
+                        ),
+                      ],
+                    ),
+                  ),
+                  if (!b.hasLiteFw)
+                    Tile(
+                      icon: Ph.slidersHorizontal,
+                      color: C.amber,
+                      title: 'Board Buzzer Volume',
+                      subtitle: const Text('Install OUI-SPY Lite firmware for more features', style: T.meta),
+                      trailing: const Tag('Install', color: C.amber),
+                      onTap: _openFirmware,
+                    )
+                  else if (b.buzzVol == null)
+                    Tile(
+                      icon: Ph.slidersHorizontal,
+                      color: C.muted,
+                      title: 'Board Buzzer Volume',
+                      subtitle: const Text('Syncing from board...', style: T.meta),
+                      trailing: Text('--', style: T.code.copyWith(color: C.muted)),
+                    )
+                  else
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Row(
+                            children: [
+                              const Expanded(child: Text('Board Buzzer Volume', style: T.row)),
+                              if (_volBusy) ...[_spinner(), const SizedBox(width: 8)],
+                              Text('${(_boardVolDraft ?? b.buzzVol!.toDouble()).round()}%', style: T.code.copyWith(color: C.text)),
+                            ],
+                          ),
+                          Slider(
+                            value: (_boardVolDraft ?? b.buzzVol!.toDouble()).clamp(0.0, 100.0),
+                            min: 0,
+                            max: 100,
+                            divisions: 20,
+                            onChanged: _volBusy ? null : (v) => setState(() => _boardVolDraft = v),
+                            onChangeEnd: _volBusy
+                                ? null
+                                : (v) async {
+                                    final target = v.round();
+                                    setState(() {
+                                      _boardVolDraft = v;
+                                      _volBusy = true;
+                                    });
+                                    try {
+                                      final res = await b.setBuzzVol(target, pip: true);
+                                      App.I.m.toast(
+                                        res.ok
+                                            ? 'Board volume set to ${b.buzzVol ?? target}% (confirmed)'
+                                            : 'Board did not confirm volume: ${res.error}',
+                                      );
+                                    } finally {
+                                      if (mounted) {
+                                        setState(() {
+                                          _volBusy = false;
+                                          _boardVolDraft = null;
+                                        });
+                                      }
+                                    }
+                                  },
+                          ),
+                        ],
+                      ),
+                    ),
+                  if (b.hasLiteFw) ...[
+                    const Divider(indent: 16, endIndent: 16, color: C.line),
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 10, 16, 12),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            children: [
+                              const Expanded(child: Text('Board Buzzer Categories', style: T.row)),
+                              if (_catBusy.isNotEmpty) _spinner(),
+                            ],
+                          ),
+                          const SizedBox(height: 8),
+                          if (b.buzzCatMask == null)
+                            const Text('Syncing board alert categories...', style: T.meta)
+                          else
+                            Wrap(
+                              spacing: 6,
+                              runSpacing: 6,
+                              children: [
+                                for (final (cat, label) in boardCats)
+                                  () {
+                                    final bit = Board.catBits[cat] ?? 0;
+                                    final on = b.buzzCatState(bit) == true;
+                                    return Chip2(
+                                      label,
+                                      on: on,
+                                      off: _catBusy.isNotEmpty,
+                                      onTap: () => unawaited(_toggleBoardCat(cat, label, !on)),
+                                    );
+                                  }(),
+                              ],
+                            ),
+                        ],
+                      ),
+                    ),
+                  ],
+                  const Divider(indent: 16, endIndent: 16, color: C.line),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 10, 16, 12),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            const Expanded(child: Text('What to Detect', style: T.row)),
+                            if (_presetBusy.isNotEmpty) _spinner(),
+                          ],
+                        ),
+                        const SizedBox(height: 8),
+                        if (!hasPresets)
+                          const Text('Syncing detection presets...', style: T.meta)
+                        else
+                          Wrap(
+                            spacing: 6,
+                            runSpacing: 6,
+                            children: [
+                              for (final (id, label) in litePresets)
+                                Chip2(
+                                  label,
+                                  on: b.ctl.presetOn(id),
+                                  off: _presetBusy.isNotEmpty,
+                                  onTap: () => unawaited(_togglePreset(id, b.ctl.presetOn(id))),
+                                ),
+                            ],
+                          ),
+                      ],
+                    ),
+                  ),
+                  Tile(
+                    icon: Ph.listChecks,
+                    color: C.muted,
+                    title: 'Custom Signatures',
+                    subtitle: const Text('Add or remove individual rules on the board', style: T.meta),
+                    off: b.nodeId.isEmpty,
+                    onTap: b.nodeId.isEmpty
+                        ? null
+                        : () => Navigator.of(context).push(
+                              MaterialPageRoute(builder: (_) => LiteSignaturesView(nodeId: b.nodeId)),
+                            ),
+                  ),
+                ],
+                Tile(
+                  icon: Ph.cpu,
+                  color: !connected ? C.muted : (b.hasLiteFw ? C.green : C.amber),
+                  title: 'OUI-SPY Lite Firmware',
+                  subtitle: Text(
+                    !connected
+                        ? (_cachedTag.isNotEmpty
+                              ? 'Cached from GitHub: $_cachedTag'
+                              : 'Bundled: ${_bundledBuild.isEmpty ? 'ouispyblue-lite.bin' : _bundledBuild}')
+                        : b.hasLiteFw
+                        ? 'Installed${fwMatches ? ' · up to date' : (_cachedTag.isNotEmpty ? ' · $_cachedTag cached' : '')}'
+                        : 'Stock firmware · install OUI-SPY Lite firmware for more features',
+                    style: T.meta,
+                  ),
+                  trailing: Tag('Update', color: C.accent),
+                  onTap: _openFirmware,
+                ),
+                Tile(
+                  icon: Ph.firstAid,
+                  color: C.accent,
+                  title: 'OUI-SPY Doctor',
+                  subtitle: const Text('Health checks, RF intake, buzzer & LED tests', style: T.meta),
+                  onTap: () => Navigator.of(context).push(
+                    MaterialPageRoute(builder: (_) => const DoctorView()),
+                  ),
+                ),
+                if (connected)
+                  ExpansionTile(
+                    initiallyExpanded: _boardAdvancedOpen,
+                    onExpansionChanged: (v) => setState(() => _boardAdvancedOpen = v),
+                    title: const Text('Board Advanced', style: T.row),
+                    iconColor: C.muted,
+                    collapsedIconColor: C.muted,
+                    shape: const Border(),
+                    collapsedShape: const Border(),
+                    children: [
+                      const Divider(color: C.line),
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  const Text('BLE Scan Duty', style: T.row),
+                                  if (b.bleScanPct == null) const Text('Syncing...', style: T.meta),
+                                ],
+                              ),
+                            ),
+                            if (_bleScanBusy) ...[_spinner(), const SizedBox(width: 6)],
+                            for (final pct in [30, 50, 70]) ...[
+                              const SizedBox(width: 6),
+                              Chip2(
+                                '$pct%',
+                                on: b.bleScanPct == pct,
+                                off: _bleScanBusy,
+                                onTap: () async {
+                                  setState(() => _bleScanBusy = true);
+                                  try {
+                                    final res = await b.setBleScanPct(pct);
+                                    App.I.m.toast(
+                                      res.ok
+                                          ? 'Scan duty set to ${b.bleScanPct ?? pct}% (confirmed)'
+                                          : 'Board did not confirm scan duty: ${res.error}',
+                                    );
+                                  } finally {
+                                    if (mounted) setState(() => _bleScanBusy = false);
+                                  }
+                                },
+                              ),
+                            ],
+                          ],
+                        ),
+                      ),
+                      const Divider(indent: 16, endIndent: 16, color: C.line),
+                      Tile(
+                        icon: Ph.password,
+                        color: C.muted,
+                        title: 'Bluetooth PIN',
+                        onTap: () => Navigator.of(context).push(
+                          MaterialPageRoute(
+                            builder: (_) => const ReconPage(
+                              title: 'Bluetooth PIN',
+                              body: PairingPinSettings(),
+                            ),
+                          ),
+                        ),
+                      ),
+                      const Divider(indent: 16, endIndent: 16, color: C.line),
+                      Tile(
+                        icon: Ph.terminalWindow,
+                        color: C.muted,
+                        title: 'Raw Console',
+                        onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const ConsoleView())),
+                      ),
+                    ],
+                  ),
+              ],
+            ),
+
+            // ---- This Phone (local only; never sends board commands) ----
+            Group(
+              title: 'This Phone',
+              children: [
+                Tile(
+                  icon: Ph.speakerHigh,
+                  color: s.alertSound ? C.accent : C.muted,
+                  title: 'Phone Alert Sound',
+                  subtitle: const Text('Play alert tones on this phone', style: T.meta),
+                  trailing: Switch(
+                    value: s.alertSound,
+                    onChanged: (v) {
+                      s.alertSound = v;
+                      unawaited(s.save());
+                      setState(() {});
+                    },
+                  ),
+                ),
+                Tile(
+                  icon: Ph.bell,
+                  color: s.notify ? C.accent : C.muted,
+                  title: 'Notifications',
+                  subtitle: const Text('Show alert banners while app is in background', style: T.meta),
+                  trailing: Switch(
+                    value: s.notify,
+                    onChanged: (v) {
+                      s.notify = v;
+                      unawaited(s.save());
+                      setState(() {});
+                    },
+                  ),
+                ),
                 Padding(
                   padding: const EdgeInsets.fromLTRB(16, 10, 16, 6),
                   child: Column(
@@ -507,18 +745,19 @@ class _LiteSettingsViewState extends State<LiteSettingsView> {
                       Row(
                         children: [
                           const Expanded(child: Text('Phone Alert Volume', style: T.row)),
-                          Text('${s.volume}%', style: T.code.copyWith(color: C.text)),
+                          Text('${phoneVol.round()}%', style: T.code.copyWith(color: C.text)),
                         ],
                       ),
                       Slider(
-                        value: s.volume.clamp(20, 100).toDouble(),
+                        value: phoneVol,
                         min: 20,
                         max: 100,
                         divisions: 4,
-                        onChanged: (v) {
+                        onChanged: (v) => setState(() => _phoneVolDraft = v),
+                        onChangeEnd: (v) {
                           s.volume = v.round();
-                          s.save();
-                          setState(() {});
+                          unawaited(s.save());
+                          setState(() => _phoneVolDraft = null);
                         },
                       ),
                     ],
@@ -532,7 +771,7 @@ class _LiteSettingsViewState extends State<LiteSettingsView> {
                     value: s.vibrate,
                     onChanged: (v) {
                       s.vibrate = v;
-                      s.save();
+                      unawaited(s.save());
                       setState(() {});
                     },
                   ),
@@ -547,45 +786,38 @@ class _LiteSettingsViewState extends State<LiteSettingsView> {
                       value: s.alarmSound,
                       onChanged: (v) {
                         s.alarmSound = v;
-                        s.save();
+                        unawaited(s.save());
                         setState(() {});
                       },
                     ),
                   ),
-                for (final (cat, label, icon, color, sfx) in cats)
-                  Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-                    child: Row(
-                      children: [
-                        IconTile(icon, _catVal(cat) ? color : C.muted, size: 32),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: Text(label, style: T.row.copyWith(fontSize: 14)),
-                        ),
-                        TextButton(
-                          style: TextButton.styleFrom(
-                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                            minimumSize: Size.zero,
-                            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                          ),
-                          onPressed: () async {
-                            if (s.alertSound) unawaited(Sounds.I.test(sfx));
-                            if (b.attached && b.hasLiteFw) {
-                              final res = await b.testBoardBeep(cat);
-                              if (!res.ok) App.I.m.toast('Board did not confirm test: ${res.error}');
-                            }
-                          },
-                          child: Text('Test', style: TextStyle(fontFamily: sans, fontSize: 12.5, fontWeight: FontWeight.w600, color: C.accent)),
-                        ),
-                        const SizedBox(width: 4),
-                        if (_catBusy == cat) ...[_spinner(), const SizedBox(width: 6)],
-                        Switch(
-                          value: _catVal(cat),
-                          onChanged: _catBusy == cat ? null : (v) => unawaited(_setCatVal(cat, label, v)),
-                        ),
-                      ],
+                ExpansionTile(
+                  initiallyExpanded: _phoneCatsOpen,
+                  onExpansionChanged: (v) => setState(() => _phoneCatsOpen = v),
+                  title: const Text('Per-Category Phone Sounds', style: T.row),
+                  subtitle: const Text('Controls phone sounds only (does not change board buzzer)', style: T.meta),
+                  iconColor: C.muted,
+                  collapsedIconColor: C.muted,
+                  shape: const Border(),
+                  collapsedShape: const Border(),
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
+                      child: Wrap(
+                        spacing: 6,
+                        runSpacing: 6,
+                        children: [
+                          for (final (cat, label) in boardCats)
+                            Chip2(
+                              label,
+                              on: _phoneCatVal(cat),
+                              onTap: () => _setPhoneCat(cat, !_phoneCatVal(cat)),
+                            ),
+                        ],
+                      ),
                     ),
-                  ),
+                  ],
+                ),
                 Tile(
                   icon: Ph.bellSlash,
                   color: C.muted,
@@ -607,84 +839,12 @@ class _LiteSettingsViewState extends State<LiteSettingsView> {
                     ),
                   ),
                 ),
-              ],
-            ),
-
-            // ---- What to Detect ----
-            Group(
-              title: 'What to Detect',
-              children: [
-                Padding(
-                  padding: const EdgeInsets.all(14),
-                  child: Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
-                    children: [
-                      for (final (id, label) in presetList)
-                        Chip2(
-                          label,
-                          on: b.ctl.presetOn(id),
-                          off: !connected || _presetBusy == id,
-                          onTap: () => _togglePreset(id, b.ctl.presetOn(id)),
-                        ),
-                    ],
-                  ),
-                ),
                 Tile(
-                  icon: Ph.listChecks,
+                  icon: Ph.mapTrifold,
                   color: C.muted,
-                  title: 'All Signatures & Custom Rules',
-                  subtitle: const Text('View, add, or remove individual rules on the board', style: T.meta),
-                  off: !connected || b.nodeId.isEmpty,
-                  onTap: () => openSignatures(context, b.nodeId, tab: 'list'),
-                ),
-              ],
-            ),
-
-            // ---- Board & Firmware ----
-            Group(
-              title: 'Board & Firmware',
-              children: [
-                Tile(
-                  icon: Ph.cpu,
-                  color: b.hasLiteFw ? C.green : C.amber,
-                  title: 'OUI-SPY Lite Firmware',
-                  subtitle: Text(
-                    !connected
-                        ? (_cachedTag.isNotEmpty
-                            ? 'Cached from GitHub: $_cachedTag'
-                            : 'Bundled: ${_bundledBuild.isEmpty ? 'ouispyblue-lite.bin' : _bundledBuild}')
-                        : b.hasLiteFw
-                        ? 'Installed${fwMatches ? ' · up to date' : (_cachedTag.isNotEmpty ? ' · $_cachedTag cached' : '')}'
-                        : 'Stock firmware · install OUI-SPY Lite firmware for more features',
-                    style: T.meta,
-                  ),
-                  trailing: Tag('Update', color: C.accent),
-                  onTap: _openFirmware,
-                ),
-                Tile(
-                  icon: Ph.firstAid,
-                  color: C.accent,
-                  title: 'OUI-SPY Doctor',
-                  subtitle: const Text('Run health checks, RF intake, buzzer & LED tests', style: T.meta),
-                  onTap: () => Navigator.of(context).push(
-                    MaterialPageRoute(builder: (_) => const DoctorView()),
-                  ),
-                ),
-                Tile(
-                  icon: Ph.lightbulb,
-                  color: ledOn ? C.amber : C.muted,
-                  title: 'Alert LED',
-                  trailing: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      if (_audioBusy) ...[_spinner(), const SizedBox(width: 8)],
-                      Switch(
-                        value: ledOn,
-                        onChanged: connected && !_audioBusy ? (v) => unawaited(_setAudio(led: v)) : null,
-                      ),
-                    ],
-                  ),
+                  title: 'Offline Maps',
+                  subtitle: const Text('Manage cached map regions on this device', style: T.meta),
+                  onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const SavedMapsView())),
                 ),
               ],
             ),
@@ -707,144 +867,13 @@ class _LiteSettingsViewState extends State<LiteSettingsView> {
                           onTap: () {
                             pickReconTheme(i);
                             s.theme = t.name;
-                            s.save();
+                            unawaited(s.save());
                           },
                         ),
                     ],
                   ),
                 ),
               ],
-            ),
-
-            // ---- Advanced ----
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
-              child: Material(
-                color: C.panel,
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(4),
-                  side: const BorderSide(color: C.line),
-                ),
-                clipBehavior: Clip.antiAlias,
-                child: ExpansionTile(
-                  initiallyExpanded: _advancedOpen,
-                  onExpansionChanged: (v) => setState(() => _advancedOpen = v),
-                  title: const Text('Advanced', style: T.row),
-                  iconColor: C.muted,
-                  collapsedIconColor: C.muted,
-                  shape: const Border(),
-                  collapsedShape: const Border(),
-                  children: [
-                    const Divider(color: C.line),
-                    Tile(
-                      icon: Ph.githubLogo,
-                      color: C.muted,
-                      title: 'GitHub Firmware Repo',
-                      subtitle: const Text('Change repo or set private-repo token', style: T.meta),
-                      onTap: () async {
-                        if (await showRepoConfigDialog(context)) {
-                          App.I.m.toast('Saved GitHub firmware repo settings');
-                        }
-                      },
-                    ),
-                    const Divider(indent: 16, endIndent: 16, color: C.line),
-                    Tile(
-                      icon: Ph.terminalWindow,
-                      color: C.muted,
-                      title: 'Raw Console',
-                      onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const ConsoleView())),
-                    ),
-                    const Divider(indent: 16, endIndent: 16, color: C.line),
-                    Tile(
-                      icon: Ph.password,
-                      color: C.muted,
-                      title: 'Bluetooth PIN',
-                      onTap: () => Navigator.of(context).push(
-                        MaterialPageRoute(
-                          builder: (_) => const ReconPage(
-                            title: 'Bluetooth PIN',
-                            body: PairingPinSettings(),
-                          ),
-                        ),
-                      ),
-                    ),
-                    const Divider(indent: 16, endIndent: 16, color: C.line),
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
-                      child: Row(
-                        children: [
-                          const Expanded(child: Text('BLE Scan Duty', style: T.row)),
-                          if (_bleScanBusy) ...[_spinner(), const SizedBox(width: 6)],
-                          for (final pct in [30, 50, 70]) ...[
-                            const SizedBox(width: 6),
-                            Chip2(
-                              '$pct%',
-                              on: b.bleScanPct == pct,
-                              off: !connected || _bleScanBusy,
-                              onTap: () async {
-                                setState(() => _bleScanBusy = true);
-                                try {
-                                  final res = await b.setBleScanPct(pct);
-                                  App.I.m.toast(
-                                    res.ok
-                                        ? 'Scan duty set to ${b.bleScanPct ?? pct}% (confirmed)'
-                                        : 'Board did not confirm scan duty: ${res.error}',
-                                  );
-                                } finally {
-                                  if (mounted) setState(() => _bleScanBusy = false);
-                                }
-                              },
-                            ),
-                          ],
-                        ],
-                      ),
-                    ),
-                    const Divider(indent: 16, endIndent: 16, color: C.line),
-                    Tile(
-                      icon: Ph.mapTrifold,
-                      color: C.muted,
-                      title: 'Offline Maps',
-                      onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const SavedMapsView())),
-                    ),
-                    const Divider(indent: 16, endIndent: 16, color: C.line),
-                    Padding(
-                      padding: const EdgeInsets.all(14),
-                      child: Wrap(
-                        spacing: 8,
-                        runSpacing: 8,
-                        crossAxisAlignment: WrapCrossAlignment.center,
-                        children: [
-                          if (_modeBusy.isNotEmpty) _spinner(),
-                          for (final (id, name) in const [
-                            ('detector', 'Detector'),
-                            ('flock-wifi', 'Flock Wi-Fi'),
-                            ('skyspy', 'Sky Spy'),
-                            ('pcap', 'PCAP'),
-                          ])
-                            Chip2(
-                              name,
-                              on: b.modeId == id,
-                              off: !connected || _modeBusy.isNotEmpty,
-                              onTap: () async {
-                                setState(() => _modeBusy = id);
-                                try {
-                                  final res = await b.switchModeConfirmed(id);
-                                  App.I.m.toast(
-                                    res.ok
-                                        ? 'Switched to $name (confirmed)'
-                                        : 'Board did not confirm mode $name: ${res.error}',
-                                  );
-                                } finally {
-                                  if (mounted) setState(() => _modeBusy = '');
-                                }
-                              },
-                            ),
-                        ],
-                      ),
-                    ),
-                  ],
-                ),
-              ),
             ),
           ],
         );

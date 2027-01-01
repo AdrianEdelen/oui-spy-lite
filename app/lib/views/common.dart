@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 
+import '../data/blue_modes.dart' show Board;
 import '../data/car_screen.dart' show CarScreen;
 import '../data/dashboard.dart';
 import '../data/drone_log.dart';
@@ -28,7 +29,7 @@ import '../main.dart';
 import '../theme.dart';
 import 'det_menu.dart';
 import 'fpv_detail.dart' show fpvKeyChannel, openFpv;
-import 'device_detail.dart';
+import 'lite_device_view.dart';
 import 'drones_view.dart' show DroneDetail;
 import 'hunt_stop.dart';
 import 'mesh_sensor_page.dart' show openMeshSensor;
@@ -76,7 +77,7 @@ void openDevice(BuildContext context, String mac, {bool drone = false}) {
   if (fpv >= 0) return openFpv(context, fpv);
   final sensor = senseNodeOf(k);
   if (sensor != null) return openMeshSensor(context, sensor);
-  Navigator.of(context).push(MaterialPageRoute(builder: (_) => drone || knownDrone(k) ? DroneDetail(mac: k) : DeviceDetail(mac: k)));
+  Navigator.of(context).push(MaterialPageRoute(builder: (_) => drone || knownDrone(k) ? DroneDetail(mac: k) : LiteDeviceView(mac: k)));
 }
 
 /// A Remote ID drone the phone knows by this MAC: in the drones window, heard as a drone in
@@ -524,7 +525,12 @@ Future<String?> askText(BuildContext context, String title, String initial, {Str
 Future<bool> askRenameDevice(BuildContext context, String mac) async {
   final v = await askText(context, 'Name this device', App.I.m.aliasOf(mac), hint: 'blank clears it');
   if (v == null) return false;
-  await renameDevice(mac, v);
+  final res = await renameDevice(mac, v);
+  if (Board.I.attached && Board.I.unified) {
+    App.I.m.toast(res.ok ? 'Renamed (confirmed)' : 'Saved on phone; board did not confirm: ${res.error}');
+  } else {
+    App.I.m.toast('Saved on phone');
+  }
   return true;
 }
 

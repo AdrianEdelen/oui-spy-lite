@@ -75,7 +75,15 @@ class _DoctorViewState extends State<DoctorView> {
   Future<void> _testPip() async {
     final b = Board.I;
     if (!b.attached || !b.hasLiteFw) return;
-    final res = await b.setBuzzVol(b.buzzVol ?? 45, pip: true);
+    final vol = b.buzzVol;
+    if (vol == null) {
+      App.I.m.toast('Waiting for board volume report...');
+      return;
+    }
+    if (b.buzzerOn == false || vol == 0) {
+      App.I.m.toast(b.buzzerOn == false ? 'Board buzzer is muted — unmute to hear the pip' : 'Board buzzer volume is 0%');
+    }
+    final res = await b.setBuzzVol(vol, pip: true);
     App.I.m.toast(res.ok ? 'Buzzer test pip confirmed' : 'Board did not confirm pip: ${res.error}');
   }
 
@@ -112,30 +120,27 @@ class _DoctorViewState extends State<DoctorView> {
   Future<void> _blinkLed() async {
     final b = Board.I;
     if (!b.attached) return;
-    final prevLed = b.ledOn ?? true;
-    final buz = b.buzzerOn ?? true;
+    final prevLed = b.ledOn;
+    final buz = b.buzzerOn;
+    if (prevLed == null || buz == null) {
+      App.I.m.toast('Waiting for board audio/LED state...');
+      return;
+    }
     final res1 = await b.setAudio(buzzer: buz, led: !prevLed);
     if (!res1.ok) {
       App.I.m.toast('Board did not confirm LED blink: ${res1.error}');
       return;
     }
-    await Future<void>.delayed(const Duration(milliseconds: 650));
-    if (!mounted) return;
-    final res2 = await b.setAudio(buzzer: buz, led: prevLed);
-    App.I.m.toast(res2.ok ? 'LED blink confirmed' : 'Board did not confirm LED restore: ${res2.error}');
-  }
-
-  Future<void> _syncMask() async {
-    final b = Board.I;
-    if (!b.attached || !b.hasLiteFw) return;
-    final mask = Board.catMaskFromSettings(App.I.s);
-    final res = await b.syncBuzzCatsMask(mask);
-    if (!res.ok) {
-      App.I.m.toast('Board did not confirm mute mask: ${res.error}');
-      return;
+    try {
+      await Future<void>.delayed(const Duration(milliseconds: 650));
+    } finally {
+      if (b.attached) {
+        final res2 = await b.setAudio(buzzer: buz, led: prevLed);
+        if (mounted) {
+          App.I.m.toast(res2.ok ? 'LED blink confirmed' : 'Board did not confirm LED restore: ${res2.error}');
+        }
+      }
     }
-    App.I.m.toast('Synced mute mask (0x${mask.toRadixString(16).padLeft(2, '0')}, confirmed)');
-    await _run();
   }
 
   Color _statusColor(DoctorStatus s) => switch (s) {
@@ -160,8 +165,6 @@ class _DoctorViewState extends State<DoctorView> {
         final b = Board.I;
         final rep = _report;
         final snap = rep?.snapshot;
-        final expectedMask = Board.catMaskFromSettings(App.I.s);
-        final maskMismatch = snap != null && snap.hasLiteFields && snap.buzzMask != expectedMask;
 
         return ReconPage(
           title: 'OUI-SPY Doctor',
@@ -268,17 +271,6 @@ class _DoctorViewState extends State<DoctorView> {
                                 onTap: b.attached ? _blinkLed : null,
                               ),
                             ),
-                            if (maskMismatch) ...[
-                              const SizedBox(width: 8),
-                              Expanded(
-                                child: Btn(
-                                  'Sync Mute Mask',
-                                  icon: Ph.checkCircle,
-                                  color: C.amber,
-                                  onTap: _syncMask,
-                                ),
-                              ),
-                            ],
                           ],
                         ),
                         if (!b.attached)

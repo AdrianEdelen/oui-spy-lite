@@ -8,7 +8,7 @@ Streamlined 3-tab Android app and patched ESP32-S3 firmware for the regular 2-PC
 
 ## Repository Layout
 
-- [`app/`](app/) — Flutter Android app (`com.ouispy.lite`, label **OUI-SPY Lite**, `0.2.1`), with built-in GitHub Releases firmware fetching + bundled offline fallback.
+- [`app/`](app/) — Flutter Android app (`com.ouispy.lite`, label **OUI-SPY Lite**, `0.3.0`), with built-in GitHub Releases firmware fetching + bundled offline fallback.
 - [`firmware/`](firmware/) — Patched PlatformIO firmware (`ouispyblue` target for Seeed XIAO ESP32-S3) and host C++ tests (`firmware/test/host/rb_buzz_lite_test.cpp`).
 - [`tools/sync_firmware.py`](tools/sync_firmware.py) — Validates a compiled `ouispyblue` ESP32-S3 binary and syncs it into `app/assets/firmware/` and `dist/`.
 - [`tools/ouispy_doctor.py`](tools/ouispy_doctor.py) — Standalone USB serial diagnostic CLI (auto-detects ESP32-S3 VID `0x303A`, replay/JSON/strict modes, optional beep tests).
@@ -16,7 +16,7 @@ Streamlined 3-tab Android app and patched ESP32-S3 firmware for the regular 2-PC
 
 ---
 
-## Highlights (v0.2.1)
+## Highlights (v0.3.0)
 
 ### Firmware (`ouispyblue-lite.bin`)
 - **Real piezo volume (`0–100%`, default `45%`):** NVS-persisted perceptual duty scaling across all buzzer output paths.
@@ -26,23 +26,24 @@ Streamlined 3-tab Android app and patched ESP32-S3 firmware for the regular 2-PC
 - **Unified classification & fixes:** aligned `rb_buzz_classify()` with app-side `det_kinds.dart` (Raven `3100–3500`, Genetec, Meta `FD5F`, Find My `004C:1219`, Find Hub `FEAA:4`, Axon/i-PRO, `RID`), fixed `pauseScan()` retries on `RB_BUSY`, fixed `alertTick()` with mesh off, suppressed RE-3s spam on bare XIAO boards, and auto-started `detector` on boot.
 
 ### Android App (`OUI-SPY Lite`)
-- **3 tabs (`Track` / `Map` / `Settings`):** unified **Start Tracking / Pause Tracking** flow, understated flat dark UI (`3px`/`4px` square corners, Phosphor vector icons, no neon/brackets/topo/clipart).
-- **Verified link & call-and-response controls:** never reports `Connected` without an open transport, wipes stale state immediately on disconnect, waits for explicit board `OK` / `ERR` replies before updating switches/sliders/tracking state, and displays a live top-bar RX activity indicator and log-tail strip.
-- **Quick Silence:** persisted top-bar button that silences all app notifications/sounds and mutes the connected board's hardware piezo buzzer (restoring its prior buzzer state on unmute and re-applying across restarts and reconnects).
-- **OUI-SPY Doctor:** **Settings → Board & Firmware → OUI-SPY Doctor** runs 10 read-only checks (link, firmware identity, memory/NVS, reset/crash stability, BLE scan duty, detector/filters, live Wi-Fi & BLE RF intake, buzzer/mute mask, phone GPS), plus user-triggered **Test Pip**, **Cycle All 7 Beeps**, **Blink LED**, and redacted report copy.
+- **3 tabs (`Track` / `Map` / `Settings`):** unified **Start Tracking / Pause Tracking** flow, understated flat dark UI (`3px`/`4px` square corners, Phosphor vector icons).
+- **Split `OUI-SPY Board` vs `This Phone` settings:** offline board controls collapse to a clean status line; live controls stay disabled until authoritative `TLM`/`RST`/`det`/`blescan` replies arrive; phone-local sounds never write to board NVS.
+- **Verified link & FIFO call-and-response controls:** never reports `Connected` without an open transport, wipes stale state on disconnect, routes every board command through a shared FIFO confirmation queue with verb-scoped `ERR` matching and monotonic watchdogs, and displays a live top-bar RX activity indicator and log-tail strip.
+- **Lean secondary views & hardened manifest:** streamlined `LiteDeviceView`, `LiteSignaturesView`, `ConsoleView` (board-only, redacted search), `FollowSettings`, `PairingPinSettings` (quiet/redacted, default PIN warning), `SavedMapsView`, and `MapMakerView` (offline device cache only), with `usesCleartextTraffic="false"` and unused upstream components removed from `AndroidManifest.xml`.
+- **Quick Silence:** persisted top-bar toggle that silences all app notifications/sounds immediately and reconciles the board buzzer safely once connected and LED state is known.
+- **OUI-SPY Doctor:** **Settings → OUI-SPY Board → OUI-SPY Doctor** runs 10 read-only checks (link, firmware identity, memory/NVS, reset/crash stability, BLE scan duty, detector/filters, live Wi-Fi & BLE RF intake, buzzer/mute mask, phone GPS), plus user-triggered **Test Pip**, **Cycle All 7 Beeps**, **Blink LED**, and redacted report copy (raw GPS coordinates omitted).
 - **Known Devices:** parallel to **This is mine** for recognized third-party devices — mutes alerts and excludes the device from Following-you without labeling it yours.
 - **Unified Signals Log:** **All Signals** merges wardrive packets, targets, and every alert (even `DET`-only hits without a `WD` packet), with an **Alerts** filter chip and `Mine` / `Known` tags.
-- **In-app GitHub Releases firmware updater:** **Settings → Board & Firmware → OUI-SPY Lite Firmware** checks `AdrianEdelen/oui-spy-lite`, verifies SHA-256 + ESP32-S3 `ouispyblue` headers, caches offline, and flashes over BLE or USB (optional private-repo read-only token under **Settings → Advanced → GitHub Firmware Repo**).
-- **Trimmed footprint:** removed 32 unreachable upstream Recon/fleet files, unused art assets, and unused picker dependencies.
+- **In-app GitHub Releases firmware updater:** **Settings → OUI-SPY Board → OUI-SPY Lite Firmware** checks `AdrianEdelen/oui-spy-lite`, verifies SHA-256 + ESP32-S3 `ouispyblue` headers, caches atomically offline, and flashes over BLE or USB (optional private-repo read-only token stored write-only in encrypted device storage).
 
 ---
 
 ## Install & Update (Android)
 
 1. Download **`OUI-SPY-Lite-arm64.apk`** (recommended for modern 64-bit Android phones) from [GitHub Releases](../../releases) and install it (package `com.ouispy.lite` sits cleanly alongside the original app).
-2. Open **OUI-SPY Lite**, grant Bluetooth, Location, and Notification permissions, and connect in **Settings → Connection** (default BLE PIN: `123456`).
-3. Go to **Settings → Board & Firmware → OUI-SPY Lite Firmware** to flash the bundled firmware or pull the latest release straight from GitHub over BLE or USB.
-4. Reconnect, tune buzzer volume and category mutes in **Settings → Buzzer & Alert Sounds**, run **OUI-SPY Doctor** to verify health, and use **Track → Start Tracking** + **Map → Sessions** to log and export sessions.
+2. Open **OUI-SPY Lite**, grant Bluetooth, Location, and Notification permissions, and connect in **Settings → Connection** (default BLE PIN: `123456`; change it under **Settings → OUI-SPY Board → Board Advanced → Bluetooth PIN**).
+3. Go to **Settings → OUI-SPY Board → OUI-SPY Lite Firmware** to flash the bundled firmware or pull the latest release straight from GitHub over BLE or USB.
+4. Reconnect, tune buzzer volume and category mutes in **Settings → OUI-SPY Board**, run **OUI-SPY Doctor** to verify health, and use **Track → Start Tracking** + **Map → Sessions** to log and export sessions.
 
 ---
 

@@ -1,6 +1,4 @@
 import 'car_view.dart' show CarAlert;
-import 'adsb_module.dart';
-import 'air_map.dart';
 // MAP: nodes, mesh links, triangulated targets, drones with their tracks and pilots, and
 // the dashboard's marks, over the dashboard's tiles (cached on the phone for offline use).
 import 'dart:async';
@@ -28,7 +26,6 @@ import '../data/odid.dart' show dsPing;
 import '../data/tiles.dart';
 import '../data/tiles_again.dart';
 import '../main.dart';
-import '../icons.dart' show artFor, artWide;
 import '../theme.dart';
 import 'car_lines.dart' show lineLayer;
 import 'common.dart';
@@ -43,7 +40,7 @@ import 'drive_cam.dart';
 import 'map_glide.dart';
 import 'you_feed.dart';
 import 'map_layers.dart';
-import 'freedriver_view.dart' show netMapText, netPin, netRing, openFreedriver, showOpenNet;
+import 'freedriver_view.dart' show netMapText, netPin, netRing, showOpenNet;
 import '../data/radar_array.dart';
 import 'place_node_page.dart';
 import 'ruler.dart';
@@ -63,7 +60,7 @@ TileLayer _tiles(String id, {bool over = false, bool? online}) {
   final l = layerById(id);
   return TileLayer(
     tileProvider: DashboardTileProvider(
-      base: a.s.tilesFromDash ? a.dash.base : '',
+      base: '',
       authHeaders: a.dash.authHeaders,
       layer: l.id,
       online: online ?? a.s.tilesOnline,
@@ -123,7 +120,7 @@ Widget dashTiles() {
   // itself (the MAP tab with every few sightings on a busy mesh), and the very same ones are
   // then left as they are, not gone over again
   final h = a.dash.authHeaders;
-  final same = (l, CarScreen.I.on, a.s.tilesFromDash ? a.dash.base : '', a.s.tilesOnline, [for (final e in h.entries) '${e.key}: ${e.value}'].join('\n'));
+  final same = (l, CarScreen.I.on, '', a.s.tilesOnline, [for (final e in h.entries) '${e.key}: ${e.value}'].join('\n'));
   final k = _tilesKept;
   if (k != null && k.$1 == same) return k.$2;
   final w = l.labels == null ? _tiles(l.id) : Stack(children: [_tiles(l.id), _tiles(l.labels!, over: true)]);
@@ -311,7 +308,7 @@ class MiniMap extends StatelessWidget {
     options: MapOptions(
             cameraConstraint: worldOnly,initialCenter: center, initialZoom: zoom, backgroundColor: const Color(0xFF0A0D12), maxZoom: 21,
             initialCameraFit: fit == null ? null : CameraFit.bounds(bounds: fit!, padding: const EdgeInsets.all(28), maxZoom: 17)),
-    children: [dashTiles(), const AircraftLayer(), ...layers, const MapCredit()],
+    children: [dashTiles(), ...layers, const MapCredit()],
   );
 }
 
@@ -544,12 +541,7 @@ class _MapViewState extends State<MapView> with TickerProviderStateMixin {
       setState(() {});
       if (prefs.wd > 0) Wardrive.I.refreshDashboard(history: prefs.wd == 2);
     });
-    if (App.I.s.tilesFromDash) {
-      App.I.dash.tileLayers().then((l) {
-        TileCache.I.dashLayers = l.keys.toSet();
-        if (mounted && l.isNotEmpty) setState(() => layers = l);
-      });
-    }
+    // Lite disables dashboard tile proxying so maps use online or cached local tiles only.
     _sync();
   }
 
@@ -1004,12 +996,12 @@ class _MapViewState extends State<MapView> with TickerProviderStateMixin {
     if (to == 'area') {
       // (half the world in view is no place yet: the map maker starts where it would by itself)
       final far = ctl.camera.zoom < 4;
-      return openMapMaker(context, at: far ? null : ctl.camera.center, zoom: far ? null : math.min(ctl.camera.zoom, 16));
+      return openMapMaker(context, at: far ? null : ctl.camera.center, zoom: far ? null : math.min(ctl.camera.zoom, 16), card: false);
     }
     _cancel = false;
     setState(() => prefetch = '0%');
     final got = await TileCache.I.prefetch(
-      App.I.s.tilesFromDash ? App.I.dash.base : '',
+      '',
       App.I.dash.authHeaders,
       App.I.s.tileLayer,
       LatLngBoundsLike(b.north, b.south, b.east, b.west),
@@ -1543,7 +1535,6 @@ class _MapViewState extends State<MapView> with TickerProviderStateMixin {
         // between fixes on its own layer: only it redraws each frame
         ShownBuilder(listenable: _meshOrYou, builder: (c, _) => _meDot()),
         _onMesh((c) => Stack(children: _drawnNow().over)),
-        const AircraftLayer(mapButton: false),
         MapCredit(bottom: pad.bottom),
       ],
     );
@@ -2483,22 +2474,6 @@ class _MapViewState extends State<MapView> with TickerProviderStateMixin {
     final rowAt = _rowAt(pad);
     final mode = _modeBar();
     final tileNotes = <Widget>[
-      // INTERNET picked and none found yet: why the map shows none, and where to look for them
-      if (prefs.kind == MapKind.internet && d.freedriver == 0)
-        GestureDetector(
-          key: const ValueKey('map-no-inet'),
-          onTap: () => openFreedriver(context),
-          child: _float(
-            Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Tinted(artFor('freedriver')!, width: 15 * artWide(artFor('freedriver')!), height: 15, color: C.accent),
-                const SizedBox(width: 6),
-                Text('None yet: open FREEDRIVER', style: T.meta.copyWith(color: C.text)),
-              ],
-            ),
-          ),
-        ),
       if (!App.I.s.tilesOnline)
         _float(
           Row(
@@ -2556,13 +2531,7 @@ class _MapViewState extends State<MapView> with TickerProviderStateMixin {
                 // as wide as the next (a long name shrinks to fit its cell), the short names (FPV)
                 // and More narrower; none moves when another is tapped. (The hunt has a map of its
                 // own: fox_hunt_map.dart)
-                ListenableBuilder(listenable: TrafficAccess.controls, builder: (context, _) {
-                  final air = CarScreen.I.on && TrafficAccess.air;
-                  final sea = CarScreen.I.on && TrafficAccess.sea;
-                  return _strip(key: const ValueKey('mapRow:toggles'), flex: [
-                    ...upright ? [10, 12, 11, 11, 9] : [5, 5, 5, 5, 4],
-                    if (air) 5, if (sea) 5, upright ? 8 : 4,
-                  ], [
+                _strip(key: const ValueKey('mapRow:toggles'), flex: upright ? const [10, 12, 11, 11, 9, 8] : const [5, 5, 5, 5, 4, 4], [
                   _chip(['WD off', 'WD session', 'WD all'][prefs.wd], prefs.kind.icon, prefs.wd > 0, _wdTap, count: _wdCount, art: prefs.kind.art),
                   _chip(['Track off', 'Track session', 'Track all'][WdMapPrefs.I.track], Ph.path, WdMapPrefs.I.track > 0, _trackTap),
                   _chip(
@@ -2580,13 +2549,8 @@ class _MapViewState extends State<MapView> with TickerProviderStateMixin {
                     n: prefs.dets > 0 ? d.flagged : null,
                   ),
                   _chip('Sessions', Ph.downloadSimple, false, () => _showSessionsSheet(context), lit: false),
-                  if (air) GestureDetector(key: const ValueKey('car-maptab-adsb'), onLongPress: () => openAircraft(context),
-                    child: _chip('ADS-B', Ph.airplaneTilt, AirFeed.I.show, toggleAircraft)),
-                  if (sea) GestureDetector(key: const ValueKey('car-maptab-ais'), onLongPress: () => openAircraft(context, marine: true),
-                    child: _chip('AIS', Ph.boat, AirFeed.sea.show, () => toggleTraffic(TrafficSource.sea))),
                   _chip('More', prefs.more ? Ph.caretUp : Ph.caretDown, prefs.more, () => _savePrefs(() => prefs.more = !prefs.more), lit: false),
-                ]);
-                }),
+                ]),
                 if (prefs.more) ...[
                   _strip(key: const ValueKey('mapRow:more'), flex: upright ? const [12, 22, 12] : null, [
                     _chip('Marks', Ph.mapPin, prefs.marks, () => _savePrefs(() => prefs.marks = !prefs.marks)),

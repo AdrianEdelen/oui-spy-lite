@@ -33,6 +33,19 @@ String presetName(String id) => allPresets.where((p) => p.$1 == id).firstOrNull?
 /// cameras are Wi-Fi beacons only (presetOn: "nothing over BLE").
 const unifiedPresetIds = ['flock', 'axon', 'meta', 'ipro', 'trackers', 'flipper', 'police', 'drones', 'wearables', 'vehicles', 'meshtastic'];
 
+/// Canonical OUI-SPY Lite preset chip list (single owner shared by Settings and Signatures).
+const litePresets = <(String, String)>[
+  ('flock', 'Flock / ALPR'),
+  ('police', 'Police'),
+  ('axon', 'Axon'),
+  ('meta', 'Meta glasses'),
+  ('wearables', 'Wearables'),
+  ('trackers', 'Trackers'),
+  ('drones', 'Drones'),
+  ('flipper', 'Flipper'),
+  ('vehicles', 'Vehicles'),
+];
+
 /// The presets the mesh carries, by number (MESH_CMD_PRESET: rb_mesh.cpp PRESET_NAMES, the older
 /// detector firmware's PRESETS). No Meshtastic.
 const meshPresetIds = ['axon', 'meta', 'ipro', 'verkada', 'trackers', 'flipper', 'police', 'drones', 'wearables', 'vehicles'];

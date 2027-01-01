@@ -585,9 +585,7 @@ class _Tell extends StatelessWidget {
   return (lines: lines, dots: dots, labels: labels);
 }
 
-/// Settings > Following (settings_view.dart): how sure the app must be, the times kinds and
-/// devices have of their own (told when one stays around that long), which fixed nodes can say a
-/// device stays around (none, every one, the ones picked), and the devices called mine.
+/// Single-device Following sensitivity settings for OUI-SPY Lite.
 class FollowSettings extends StatelessWidget {
   const FollowSettings({super.key});
 
@@ -602,155 +600,86 @@ class FollowSettings extends StatelessWidget {
         unawaited(s.save());
       }
 
-      final nodes = [
-        for (final n in m.nodes.values)
-          if (!isOurNode(n.id)) n,
-      ]..sort((a, b) => m.nodeName(a.id).toLowerCase().compareTo(m.nodeName(b.id).toLowerCase()));
-      return Group(
-        key: const ValueKey('followSettings'),
-        title: 'Following',
+      return ListView(
+        padding: const EdgeInsets.only(bottom: 32),
         children: [
-          Tile(
-            icon: Ph.footprints,
-            color: C.red,
-            title: 'How sure',
-            subtitle: Text('${rules.words} High says it soonest, Low needs the most.', style: T.meta),
-          ),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(12, 0, 12, 10),
-            child: Seg<int>(
-              key: const ValueKey('followLevel'),
-              items: const [(0, 'Low'), (1, 'Medium'), (2, 'High')],
-              value: s.followLevel,
-              color: C.red,
-              onChanged: (v) => set(() => s.followLevel = v),
-            ),
-          ),
-          Tile(
-            icon: Ph.timer,
-            color: C.amber,
-            title: 'Tell me when it stays',
-            subtitle: Text(
-              'A detection heard this long, near you or by a fixed node that counts, stays around: you are told, once a visit, '
-              'and it is on the map while it stays. The Recon reports a device it still hears every 10 s. '
-              'With no time here: ${followMins(rules.stayS)} (How sure), and no alert.',
-              style: T.meta,
-            ),
-          ),
-          Container(
-            width: double.infinity,
-            padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
-            child: LayoutBuilder(
-              builder: (context, c) => Wrap(
-                spacing: 6,
-                runSpacing: 6,
-                children: [
-                  _fits(
-                    c.maxWidth,
-                    PickChip<int>(
-                      key: const ValueKey('followTellAny'),
-                      label: 'Any detection',
-                      value: s.followTellAny,
-                      items: const [(0, 'Off'), ...followTellTimes],
-                      onChanged: (v) => set(() => s.followTellAny = v),
-                    ),
+          Group(
+            key: const ValueKey('followSettings'),
+            title: 'Following Sensitivity',
+            top: 12,
+            children: [
+              Tile(
+                icon: Ph.footprints,
+                color: C.red,
+                title: 'How sure',
+                subtitle: Text('${rules.words} High alerts sooner; Low requires more evidence.', style: T.meta),
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(12, 0, 12, 10),
+                child: Seg<int>(
+                  key: const ValueKey('followLevel'),
+                  items: const [(0, 'Low'), (1, 'Medium'), (2, 'High')],
+                  value: s.followLevel,
+                  color: C.red,
+                  onChanged: (v) => set(() => s.followLevel = v),
+                ),
+              ),
+              Tile(
+                icon: Ph.timer,
+                color: C.amber,
+                title: 'Stay-around alert threshold',
+                subtitle: Text(
+                  'Alert once per visit when a detection stays near your OUI-SPY this long. '
+                  'When off, defaults to ${followMins(rules.stayS)} with no alert.',
+                  style: T.meta,
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+                child: PickChip<int>(
+                  key: const ValueKey('followTellAny'),
+                  label: 'Any detection',
+                  value: s.followTellAny,
+                  items: const [(0, 'Off'), ...followTellTimes],
+                  onChanged: (v) => set(() => s.followTellAny = v),
+                ),
+              ),
+              for (final e in s.followTellDev.entries)
+                Tile(
+                  icon: Ph.timer,
+                  color: C.amber,
+                  title: m.labelOf(e.key, m.targets[e.key]?.descr ?? ''),
+                  subtitle: Text(
+                    '${e.value < 0 ? 'Never alerts for staying around' : 'Alerts after ${followSpan(e.value.toDouble())}'}. ${e.key}',
+                    style: T.meta,
                   ),
-                  for (final k in followKinds()) _fits(c.maxWidth, _kindChip(k, key: ValueKey('followTell-$k'))),
-                ],
+                  trailing: TextButton(
+                    onPressed: () => setFollowTellDev(e.key, 0),
+                    child: Text('Reset', style: TextStyle(color: C.accent, fontWeight: FontWeight.w600)),
+                  ),
+                ),
+              Tile(
+                icon: Ph.bellRinging,
+                color: C.amber,
+                title: 'Repeat reminder while near',
+                subtitle: Text(
+                  '${NearYou.I?.keepsUp ?? (defaultTargetPlatform == TargetPlatform.android) ? 'Keeps a silent notification while a device stays near or follows you. ' : ''}'
+                  'Marks it gone after ${nearGoneS.round()} s unheard.',
+                  style: T.meta,
+                ),
               ),
-            ),
-          ),
-          for (final e in s.followTellDev.entries)
-            Tile(
-              icon: Ph.timer,
-              color: C.amber,
-              title: m.labelOf(e.key, m.targets[e.key]?.descr ?? ''),
-              subtitle: Text('${e.value < 0 ? 'Never tells you it stays around' : 'Tells you when it stays around ${followSpan(e.value.toDouble())}'}. ${e.key}', style: T.meta),
-              trailing: TextButton(
-                onPressed: () => setFollowTellDev(e.key, 0),
-                child: Text('As its kind', style: TextStyle(color: C.accent, fontWeight: FontWeight.w600)),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(12, 0, 12, 10),
+                child: Seg<int>(
+                  key: const ValueKey('nearRemind'),
+                  items: [for (final v in nearRemindChoices) (v, v == 0 ? 'Off' : 'Every $v min')],
+                  value: s.nearRemindMin,
+                  color: C.amber,
+                  onChanged: (v) => set(() => s.nearRemindMin = v),
+                ),
               ),
-            ),
-          // while it is still near (near_you.dart): its notification, and the reminder
-          Tile(
-            icon: Ph.bellRinging,
-            color: C.amber,
-            title: 'While it is still near',
-            subtitle: Text(
-              '${NearYou.I?.keepsUp ?? (defaultTargetPlatform == TargetPlatform.android) ? 'A device that stays around or follows you keeps a notification up, silent, with how long it has been near, its signal and the node hearing it. ' : ''}'
-              'When it has been unheard for ${nearGoneS.round()} s, a note says it went and after how long. '
-              'A reminder plays the watched device\'s knock again while it is near.',
-              style: T.meta,
-            ),
+            ],
           ),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(12, 0, 12, 10),
-            child: Seg<int>(
-              key: const ValueKey('nearRemind'),
-              items: [for (final v in nearRemindChoices) (v, v == 0 ? 'Off' : 'Every $v min')],
-              value: s.nearRemindMin,
-              color: C.amber,
-              onChanged: (v) => set(() => s.nearRemindMin = v),
-            ),
-          ),
-          Tile(
-            icon: Ph.broadcast,
-            color: C.amber,
-            title: 'Fixed nodes',
-            subtitle: Text(
-              switch (FollowNodes.of(s.followNodes)) {
-                FollowNodes.none => 'Only the Recon you carry says a device stays around.',
-                FollowNodes.every => 'A device a node hears long enough stays around there too ("Staying around: Back porch").',
-                FollowNodes.picked => 'A device one of the nodes picked here hears long enough stays around there too.',
-              },
-              style: T.meta,
-            ),
-          ),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(12, 0, 12, 10),
-            child: Seg<int>(
-              key: const ValueKey('followNodes'),
-              items: const [(0, 'Recon only'), (1, 'Every node'), (2, 'Picked')],
-              value: s.followNodes,
-              color: C.amber,
-              onChanged: (v) => set(() => s.followNodes = v),
-            ),
-          ),
-          if (FollowNodes.of(s.followNodes) == FollowNodes.picked)
-            Container(
-              width: double.infinity,
-              padding: const EdgeInsets.fromLTRB(16, 10, 16, 12),
-              child: nodes.isEmpty
-                  ? Text('No other node heard yet.', style: T.meta)
-                  : Wrap(
-                      spacing: 6,
-                      runSpacing: 6,
-                      children: [
-                        for (final n in nodes)
-                          Chip2(
-                            m.nodeName(n.id),
-                            key: ValueKey('followNode-${n.id}'),
-                            on: s.followPicked.contains(n.id.toUpperCase()),
-                            color: C.amber,
-                            onTap: () => set(() {
-                              final id = n.id.toUpperCase();
-                              if (!s.followPicked.remove(id)) s.followPicked.add(id);
-                            }),
-                          ),
-                      ],
-                    ),
-            ),
-          for (final mac in s.followMine)
-            Tile(
-              icon: PhF.checkCircle,
-              color: C.green,
-              title: m.labelOf(mac, m.targets[mac]?.descr ?? ''),
-              subtitle: Text('Mine: never judged. $mac', style: T.meta),
-              trailing: TextButton(
-                onPressed: () => setFollowMine(mac, false),
-                child: Text('Not mine', style: TextStyle(color: C.accent, fontWeight: FontWeight.w600)),
-              ),
-            ),
         ],
       );
     },

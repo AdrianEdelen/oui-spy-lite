@@ -11,6 +11,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'blue_modes.dart' show ouispyBlueKind;
 import 'firmware.dart';
 import 'secrets.dart';
+import 'whole_file.dart' show writeWhole;
 
 const liteDefaultRepo = 'AdrianEdelen/oui-spy-lite';
 const liteRepoPrefKey = 'lite_fw_repo';
@@ -122,7 +123,11 @@ class RepoFwService {
     if (!_repoPat.hasMatch(clean)) {
       throw RepoFwError('Invalid repository "$clean" — use owner/repo');
     }
+    final prev = await getRepo();
     await _writeRepo(clean);
+    if (clean != prev) {
+      await _writeToken('');
+    }
   }
 
   Future<String> getToken() async => (await _readToken()).trim();
@@ -130,7 +135,7 @@ class RepoFwService {
   Future<void> setToken(String token) async => _writeToken(token.trim());
 
   /// Sends a GET request following up to 5 HTTPS redirects strictly on GitHub hosts.
-  /// Authorization header is ONLY sent to api.github.com and never forwarded to redirects.
+  /// Authorization header is ONLY sent on hop 0 to api.github.com and never forwarded to redirects.
   Future<http.StreamedResponse> _sendGithubGet(
     Uri uri, {
     required String token,
@@ -144,8 +149,8 @@ class RepoFwService {
       }
       final req = http.Request('GET', cur)..followRedirects = false;
       req.headers['Accept'] = accept;
-      req.headers['User-Agent'] = 'OUI-SPY-Lite/0.1.0';
-      if (token.isNotEmpty && cur.host.toLowerCase() == 'api.github.com') {
+      req.headers['User-Agent'] = 'OUI-SPY-Lite/0.3.0';
+      if (hop == 0 && token.isNotEmpty && cur.host.toLowerCase() == 'api.github.com') {
         req.headers['Authorization'] = 'Bearer $token';
       }
       final res = await _client.send(req).timeout(timeout);
@@ -165,7 +170,7 @@ class RepoFwService {
 
   Future<Uint8List> _readBytesCapped(http.StreamedResponse res, int maxBytes) async {
     final out = BytesBuilder(copy: false);
-    await for (final chunk in res.stream) {
+    await for (final chunk in res.stream.timeout(const Duration(seconds: 30))) {
       if (out.length + chunk.length > maxBytes) {
         throw RepoFwError('Response exceeded ${maxBytes ~/ 1024} KB safety cap');
       }
@@ -215,13 +220,13 @@ class RepoFwService {
         await lr.stream.drain<void>();
       }
       if (token.isEmpty) {
-        throw RepoFwError('Repository not found or private. If $repo is private, add a read-only GitHub token in Settings → Advanced.');
+        throw RepoFwError('Repository not found or private. If $repo is private, add a read-only GitHub token in Board Firmware → Configure.');
       }
       throw RepoFwError('No release found in $repo (check token repo access)');
     }
 
     if (res.statusCode == 401) {
-      throw const RepoFwError('GitHub token was rejected (HTTP 401). Update or clear it in Settings → Advanced.');
+      throw const RepoFwError('GitHub token was rejected (HTTP 401). Update or clear it in Board Firmware → Configure.');
     }
 
     throw RepoFwError('GitHub returned HTTP ${res.statusCode}');
@@ -240,8 +245,9 @@ class RepoFwService {
     final tag = '${j['tag'] ?? ''}'.trim();
     final file = '${j['file'] ?? 'ouispyblue-lite.bin'}'.trim();
     final sha = '${j['sha256'] ?? ''}'.trim().toLowerCase();
-    if (!_shaPat.hasMatch(sha) || tag.isEmpty) {
-      throw const RepoFwError('firmware-manifest.json is missing a valid tag or sha256');
+    bool badSeg(String s) => s.isEmpty || s.contains('/') || s.contains(r'\') || s.contains('..');
+    if (!_shaPat.hasMatch(sha) || badSeg(tag) || badSeg(file)) {
+      throw const RepoFwError('firmware-manifest.json has an invalid tag, file, or sha256');
     }
     return RepoFwRelease(
       tag: tag,
@@ -398,7 +404,7 @@ class RepoFwService {
       final sink = partFile.openWrite();
       var got = 0;
       try {
-        await for (final chunk in res.stream) {
+        await for (final chunk in res.stream.timeout(const Duration(seconds: 30))) {
           got += chunk.length;
           if (got > _maxFirmwareBytes) {
             throw const RepoFwError('Firmware download exceeded 4 MB safety limit');
@@ -436,7 +442,7 @@ class RepoFwService {
         'elf': img.elf,
         'fetchedAt': DateTime.now().toUtc().toIso8601String(),
       };
-      await metaFile.writeAsString('${jsonEncode(meta)}\n', flush: true);
+      await writeWhole(metaFile, '${jsonEncode(meta)}\n');
       return img;
     } catch (_) {
       if (await partFile.exists()) {
@@ -457,8 +463,8 @@ class RepoFwService {
       final meta = (jsonDecode(await metaFile.readAsString()) as Map).cast<String, dynamic>();
       final bytes = await bin.readAsBytes();
       final img = FwImage.parse(bytes, name: '${meta['file'] ?? 'ouispyblue-lite.bin'}');
-      final expectedSha = '${meta['sha256'] ?? ''}'.toLowerCase();
-      if (expectedSha.isNotEmpty && img.sha256.toLowerCase() != expectedSha) return null;
+      final expectedSha = '${meta['sha256'] ?? ''}'.trim().toLowerCase();
+      if (!_shaPat.hasMatch(expectedSha) || img.sha256.toLowerCase() != expectedSha) return null;
       if (img.chip != chipEsp32s3 || img.kind != ouispyBlueKind) return null;
       return (img: img, meta: meta);
     } catch (_) {

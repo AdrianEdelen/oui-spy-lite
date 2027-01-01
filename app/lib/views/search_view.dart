@@ -15,7 +15,6 @@ import '../data/steady.dart';
 import '../data/wardrive.dart';
 import '../main.dart';
 import '../theme.dart';
-import 'alerts_view.dart';
 import 'common.dart';
 import 'drones_view.dart';
 import 'fleet_view.dart';
@@ -178,7 +177,7 @@ List<(String, List<SearchHit>)> searchAll(String q, {int per = 30}) {
     for (final a in m.alerts)
       if (hits(haystack('${a.det.mac} ${a.det.descr} ${a.det.name} ${a.det.alias} ${a.det.node} ${m.nodeName(a.det.node)} ${a.watch ?? ''} ${m.aliasOf(a.det.mac)}'), q))
         SearchHit(m.labelOf(a.det.mac), [a.det.descr, if (a.watch != null) 'watch: ${a.watch}'].where((s) => s.isNotEmpty).join('  ·  '), Ph.bellRinging, C.hot,
-            (c) => Navigator.of(c).push(MaterialPageRoute(builder: (_) => const AlertsView())), mac: a.det.mac),
+            (c) => openAlerts(c), mac: a.det.mac),
   ]);
 
   area('Drones', [

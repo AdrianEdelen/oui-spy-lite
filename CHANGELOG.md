@@ -2,6 +2,23 @@
 
 All notable modifications in **OUI-SPY Lite** (GPLv3 derivative of `colonelpanichacks/oui-spy-recon` `0.2.359` and `colonelpanichacks/oui-spy-recon-blue`).
 
+## v0.3.0 (2027-01-01)
+
+### Changed
+- **Clean split between `This Phone` and `OUI-SPY Board` settings:** Separated phone-local alert controls (sound, notifications, volume, vibrate, alarm channel, per-category phone sounds, muted/known/mine, Following sensitivity, offline maps) from board hardware controls (buzzer, alert LED, buzzer volume, per-category board buzzer mutes, presets, custom signatures, firmware, Doctor, and collapsible `Board Advanced` with BLE scan duty, Bluetooth PIN, and raw console). Removed inline duplicate Test buttons, the 4-mode switcher chips, and the duplicate GitHub Firmware Repo tile.
+- **Strict offline and call-and-response contract:** Collapsed offline board controls to a single status row instead of dimmed interactive chips; never guesses `?? true` / `?? 45` before `TLM`/`RST`/`det`/`blescan` replies arrive; opens the board picker when toggling Bluetooth ON with no paired board; routes every board command (`setAudio`, `setBuzzVol`, `setBuzzCat`, `det`, `blescan`, `blepin`, `alias`, `setTracking`) through a unified FIFO wire queue with verb-scoped `ERR` matching, monotonic `Stopwatch` watchdogs, OTA watchdog suppression, and explicit confirmed/failed feedback. Stopped auto-overwriting board NVS `bmask` on connect.
+- **Rebuilt reachable secondary views:** Replaced `DeviceDetail` with lean `LiteDeviceView`, replaced `NodeFiltersView` with lean `LiteSignaturesView` (keeping binary `mfadd`/`mfdel`), removed pushed duplicate `AlertsView` route (bell and banner switch to `Track → Alerts`), bound `ConsoleView` strictly to the connected board with Lite verbs and redacted search filtering, simplified `FollowSettings`, hardened `PairingPinSettings`, and removed SD-card / Recon-only UI from `SavedMapsView` and `MapMakerView`.
+- **Dead-code & manifest cleanup:** Unwired unused upstream Recon/MCP/Car/FPV/SDR/ATAK/Home Assistant/DroneScout/Auto boot hooks, deleted 12 unreachable leaf files, removed `AircraftLayer`, ADS-B/AIS chips, and dashboard tile proxying from `MapView`, and fell back offline `App.link` to phone-local `LocalMesh.phoneOf(m)` instead of a stopped `Dashboard`.
+
+### Security & Reliability
+- Disabled cleartext HTTP (`usesCleartextTraffic="false"`) and stripped unused permissions, exported services, activities, providers, and `<queries>` from `AndroidManifest.xml`.
+- Disabled plaintext credential fallback (`Secrets.plainFallback => false`), added Android Keystore recovery on corrupted reads, and rethrew non-empty secret write failures.
+- Cleared saved GitHub PAT when changing firmware repos, attached `Authorization` only on hop 0 to `api.github.com`, rejected path traversal in fallback manifests, added 30s stream timeouts, wrote cache metadata atomically, failed closed on missing/invalid cached SHA-256, made PAT input write-only, and rejected URLs in the local `.bin` picker.
+- Canonicalized console/reply redaction (`redactConsoleLine`), rejected CR/LF/NUL in outbound commands, made FAA Remote ID lookups opt-in (`false` by default), prevented `BoardDoctor` from counting echoed phone commands or leaking raw GPS coordinates, and queued offline Quick Silence via persisted `pendingBoardSilence` with guarded reconciliation on connect.
+
+### Tests
+- Expanded unit and widget regression tests across offline/pre-TLM/stock-FW/Lite-FW states, FIFO queue confirmation, CR/LF & throwing-send resilience, `blepin` quiet/redaction, OTA watchdog suppression, offline Quick Silence reconciliation, day-2 session auto-resume, `BoardDoctor`, `RepoFwService`, `Secrets`, and layout smoke checks for all reachable screens.
+
 ## v0.2.1 (2026-12-31)
 
 ### Fixes

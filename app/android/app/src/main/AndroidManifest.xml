@@ -1,12 +1,11 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
-    <!-- the dashboard (LAN / Tailscale), mDNS discovery, alert notifications -->
+    <!-- GitHub firmware/update checks, offline map tile downloads, alert notifications -->
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-feature android:name="android.hardware.usb.host" android:required="false" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
-    <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
-    <!-- phone GPS: placing nodes where you stand, your dot on the map, wardrive tags -->
+    <!-- phone GPS: your dot on the map and geotagging detections -->
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
     <!-- a board over Bluetooth (ble_link.dart): scanning is only for OUI-SPY boards, never for location -->
@@ -15,19 +14,14 @@
     <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30" />
     <uses-permission android:name="android.permission.BLUETOOTH_ADMIN" android:maxSdkVersion="30" />
     <uses-permission android:name="android.permission.VIBRATE" />
-    <!-- the ATAK connector (AtakService): keeps the board feeding the map while ATAK is in front -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
-    <!-- the link service keeps the phone's GPS while wardriving with the app in the background -->
+    <!-- the link service keeps the phone's GPS while tracking with the app in the background -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />
-    <!-- a car's own screen through Android Auto (AutoService): the whole app, or its map behind the car's lists -->
-    <uses-permission android:name="androidx.car.app.NAVIGATION_TEMPLATES" />
-    <uses-permission android:name="androidx.car.app.ACCESS_SURFACE" />
-    <uses-permission android:name="androidx.car.app.MAP_TEMPLATES" />
-    <!-- backups leave out the MCP providers' API keys (flutter_secure_storage): res/xml/backup_rules.xml -->
+    <!-- backups leave out encrypted storage (flutter_secure_storage): res/xml/backup_rules.xml -->
     <application
         android:label="OUI-SPY Lite"
-        android:usesCleartextTraffic="true"
+        android:usesCleartextTraffic="false"
         android:name=".OuiSpyApp"
         android:icon="@mipmap/ic_launcher"
         android:fullBackupContent="@xml/backup_rules"
@@ -41,10 +35,6 @@
             android:configChanges="orientation|keyboardHidden|keyboard|screenSize|smallestScreenSize|locale|layoutDirection|fontScale|screenLayout|density|uiMode"
             android:hardwareAccelerated="true"
             android:windowSoftInputMode="adjustResize">
-            <!-- Specifies an Android theme to apply to this Activity as soon as
-                 the Android process has started. This theme is visible to the user
-                 while the Flutter UI initializes. After that, this theme continues
-                 to determine the Window background behind the Flutter UI. -->
             <meta-data
               android:name="io.flutter.embedding.android.NormalTheme"
               android:resource="@style/NormalTheme"
@@ -54,8 +44,7 @@
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
         </activity>
-        <!-- plugging an OUI-SPY node in offers to open the app (usb_link.dart): it opens MainActivity, and
-             shows nothing itself (UsbOpenActivity.kt) -->
+        <!-- plugging an OUI-SPY board in offers to open the app (usb_link.dart) -->
         <activity
             android:name=".UsbOpenActivity"
             android:exported="true"
@@ -68,72 +57,19 @@
             </intent-filter>
             <meta-data android:name="android.hardware.usb.action.USB_DEVICE_ATTACHED" android:resource="@xml/device_filter"/>
         </activity>
-        <!-- ends the app and opens it again, from a process of its own: how it draws is settled as it starts (Drawing.kt) -->
-        <activity
-            android:name=".AgainActivity"
-            android:exported="false"
-            android:process=":again"
-            android:excludeFromRecents="true"
-            android:noHistory="true"
-            android:taskAffinity=""
-            android:theme="@android:style/Theme.NoDisplay" />
-        <service
-            android:name=".AtakService"
-            android:exported="false"
-            android:foregroundServiceType="connectedDevice" />
-        <!-- keeps the app running while linked to a board or wardriving (the link, its feed and the GPS in the background) -->
+        <!-- keeps the app running while linked to a board or tracking in the background -->
         <service
             android:name=".LinkService"
             android:exported="false"
             android:foregroundServiceType="connectedDevice|location" />
-        <!-- the app on a car's own screen through Android Auto: the car's host binds to it (AutoHost: which one may) -->
-        <service
-            android:name=".AutoService"
-            android:exported="true"
-            android:foregroundServiceType="location">
-            <intent-filter>
-                <action android:name="androidx.car.app.CarAppService" />
-                <category android:name="androidx.car.app.category.${carCategory}" />
-            </intent-filter>
-        </service>
-        <meta-data android:name="com.google.android.gms.car.application" android:resource="@xml/automotive_app_desc" />
-        <meta-data android:name="androidx.car.app.minCarApiLevel" android:value="7" />
-        <meta-data android:name="ouispy.car.whole" android:value="${carWhole}" />
-        <!-- the files on a microSD card, for the map maker, in a process of their own: a card that is
-             pulled ends every process that has a file open on it (CardService.kt) -->
-        <service
-            android:name=".CardService"
-            android:exported="false"
-            android:process=":card" />
-        <!-- the in-app updater: an update the app downloaded and checked (its signed sha256,
-             then its package and signing key: ApkInstaller.kt) handed to Android's installer;
-             files/updates/ only (res/xml/filepaths.xml) -->
-        <provider
-            android:name=".ApkFileProvider"
-            android:authorities="${applicationId}.apk_files"
-            android:exported="false"
-            android:grantUriPermissions="true">
-            <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/filepaths" />
-        </provider>
         <!-- Don't delete the meta-data below.
              This is used by the Flutter tool to generate GeneratedPluginRegistrant.java -->
         <meta-data
             android:name="flutterEmbedding"
             android:value="2" />
     </application>
-    <!-- Required to query activities that can process text, see:
-         https://developer.android.com/training/package-visibility and
-         https://developer.android.com/reference/android/content/Intent#ACTION_PROCESS_TEXT.
-
-         In particular, this is used by the Flutter engine in io.flutter.plugin.text.ProcessTextPlugin. -->
     <queries>
-        <!-- the ATAK connector looks for ATAK (and nothing else) -->
-        <package android:name="com.atakmap.app.civ" />
-        <package android:name="com.atakmap.app.mil" />
-        <package android:name="com.atakmap.app" />
-        <!-- Settings > Car says how the app gets onto a car's screen where the phone has Android Auto -->
-        <package android:name="com.google.android.projection.gearhead" />
-        <!-- the credits' links (Settings > About) open in the browser -->
+        <!-- external release/docs links open in the browser -->
         <intent>
             <action android:name="android.intent.action.VIEW" />
             <data android:scheme="https" />
@@ -141,10 +77,6 @@
         <intent>
             <action android:name="android.intent.action.PROCESS_TEXT"/>
             <data android:mimeType="text/plain"/>
-        </intent>
-        <!-- Talk > Chat: a picture taken with the phone's camera app -->
-        <intent>
-            <action android:name="android.media.action.IMAGE_CAPTURE" />
         </intent>
     </queries>
 </manifest>

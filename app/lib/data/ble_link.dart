@@ -336,17 +336,29 @@ class BleLink implements LineLink {
   // subscription, a stack that wedged): a board prints its status every ~20 s, so a minute
   // of silence gets a nudge (a newline) and a minute and a half a fresh connection.
   DateTime _lastByte = timeNow();
+  final _rxWatch = Stopwatch();
+  bool _suppressWatchdog = false;
   Timer? _watch;
   static const _quiet = Duration(seconds: 12), _dead = Duration(seconds: 20); // a Recon prints a line every few seconds
 
+  @override
+  bool get suppressWatchdog => _suppressWatchdog;
+  @override
+  set suppressWatchdog(bool v) {
+    _suppressWatchdog = v;
+    if (!v && _open) _rxWatch..reset()..start();
+  }
+
   void _watchdog() {
     _watch?.cancel();
+    _rxWatch..reset()..start();
     _watch = Timer.periodic(const Duration(seconds: 5), (_) async {
-      if (!_want || !_open) return;
-      final idle = timeNow().difference(_lastByte);
+      if (!_want || !_open || _suppressWatchdog) return;
+      final idle = _rxWatch.elapsed;
       if (idle > _dead) {
         bleLog('$label: nothing for ${idle.inSeconds} s, connecting afresh');
         _lastByte = timeNow();
+        _rxWatch..reset()..start();
         await _letGo(_conn);
         _conn = null;
         _drop(); // reconnects while wanted
@@ -780,6 +792,7 @@ class BleLink implements LineLink {
 
   void _bytes(List<int> data) {
     _lastByte = timeNow();
+    _rxWatch..reset()..start();
     if (!_heard) {
       _heard = true;
       _tries = 0;
@@ -939,6 +952,7 @@ class BleLink implements LineLink {
   }
 
   Future<void> _write(String line, int gen) async {
+    assertSingleLineCmd(line);
     if (!_open || gen != _sendGen) return;
     final b = utf8.encode('${line.trim()}\n');
     final chunk = (_mtu - 3).clamp(20, 244);

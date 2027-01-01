@@ -425,6 +425,7 @@ class MeshStore {
     _save?.cancel();
     _save = null;
     await _db?.flush();
+    if (!_files) return;
     return _flushing = _flushing.then((_) => _write());
   }
 
