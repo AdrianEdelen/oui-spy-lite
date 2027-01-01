@@ -23,16 +23,9 @@ import 'package:usb_serial/usb_serial.dart';
 
 import 'car_screen.dart' show CarScreen;
 import 'exp_flags.dart';
-import 'mac_serial.dart';
 
-/// A board on USB can be reached here: Android (USB OTG), the Mac and Linux. Not an iPhone: iOS
-/// lets no app open a USB serial port (a board on its USB-C or Lightning port is not reachable),
-/// so there Board on USB is greyed and says why, and boards link over Bluetooth. Tests run as a
-/// phone unless they set debugDefaultTargetPlatformOverride.
-bool get usbHere => switch (defaultTargetPlatform) {
-  TargetPlatform.android || TargetPlatform.macOS || TargetPlatform.linux => true,
-  _ => false,
-};
+/// A board on USB can be reached over Android USB OTG.
+bool get usbHere => defaultTargetPlatform == TargetPlatform.android;
 
 /// Why there is no board on USB on an iPhone, in the app's words.
 const usbNotOnIphone = 'iOS lets no app reach a board on the iPhone\'s USB port: link it over Bluetooth. A board on USB works with the Android app, the Mac app and the Linux app';
@@ -216,17 +209,8 @@ class UsbLink implements LineLink {
   /// This board (a new key: plugged in anew).
   String get key => board.key;
 
-  /// Every OUI-SPY board on the USB port (Espressif's VID), while Board on USB is [on]. On the
-  /// Mac and Linux only a board's S3, once it has shown it is one ([MacUsb]); off stops its
-  /// search.
+  /// Every OUI-SPY board on the USB port (Espressif's VID), while Board on USB is [on].
   static Future<List<UsbBoard>> boards({bool on = true}) async {
-    if (Platform.isMacOS || Platform.isLinux) {
-      final f = MacUsb.I;
-      if (f == null) return [];
-      await f.enable(on);
-      final b = f.board;
-      return on && b != null ? [b] : [];
-    }
     if (!on || !Platform.isAndroid) return [];
     try {
       return [
@@ -251,8 +235,8 @@ class UsbLink implements LineLink {
   /// side keeps something of every one. So many turns of the watch yet.
   int _rest = 0, _failed = 0;
 
-  /// A board plugged in or pulled out (on the Mac and Linux: its S3 found or gone).
-  static Stream<Object?>? get events => Platform.isAndroid ? UsbSerial.usbEventStream : (Platform.isMacOS || Platform.isLinux ? MacUsb.I?.events : null);
+  /// A board plugged in or pulled out.
+  static Stream<Object?>? get events => Platform.isAndroid ? UsbSerial.usbEventStream : null;
 
   @override
   String get name => board.name;

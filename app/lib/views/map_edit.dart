@@ -12,7 +12,6 @@ import '../data/car_screen.dart' show CarScreen;
 import '../data/desk.dart' show deskBuild, theMachine, thisMachine;
 import '../data/geofence.dart';
 import '../data/gps_keep.dart' show gpsRefused, gpsSettings;
-import '../data/linux_location.dart' show LinuxLocation, allowedHere;
 import '../data/one_question.dart';
 import '../data/rid_facts.dart';
 import '../data/rid_lookup.dart';
@@ -247,7 +246,6 @@ Future<bool> _locationOk() async {
   if (!await Geolocator.isLocationServiceEnabled()) return false;
   var p = await Geolocator.checkPermission();
   if (p == LocationPermission.denied) p = await oneQuestion(Geolocator.requestPermission);
-  await LinuxLocation.asked(p);
   return p != LocationPermission.denied && p != LocationPermission.deniedForever;
 }
 
@@ -256,7 +254,8 @@ Future<bool> _locationOk() async {
 /// person has asked for it in the app (linux_location.dart).
 Future<bool> locationAllowed() async {
   if (!await Geolocator.isLocationServiceEnabled()) return false;
-  return allowedHere(await Geolocator.checkPermission());
+  final p = await Geolocator.checkPermission();
+  return p != LocationPermission.denied && p != LocationPermission.deniedForever;
 }
 
 /// A precise fix: the phone's best GPS for up to [wait] (done early once it is within 4 m),

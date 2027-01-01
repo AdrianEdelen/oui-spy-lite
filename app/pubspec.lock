@@ -106,7 +106,7 @@ packages:
     source: hosted
     version: "1.0.0"
   dbus:
-    dependency: "direct main"
+    dependency: transitive
     description:
       name: dbus
       sha256: a48d5da28e89bd02196e80d81ed8d7954923d00a0f4a68cc20b575038f023383
@@ -288,14 +288,6 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "1.2.0"
-  geoclue:
-    dependency: "direct main"
-    description:
-      name: geoclue
-      sha256: c2a998c77474fc57aa00c6baa2928e58f4b267649057a1c76738656e9dbd2a7f
-      url: "https://pub.dev"
-    source: hosted
-    version: "0.1.1"
   geolocator:
     dependency: "direct main"
     description:
@@ -321,7 +313,7 @@ packages:
     source: hosted
     version: "2.4.3"
   geolocator_platform_interface:
-    dependency: "direct main"
+    dependency: transitive
     description:
       name: geolocator_platform_interface
       sha256: e012af6b7e2674e7500237ab11e44ac9119e87fd0105e7bb55cde1750e8e5d80
