@@ -80,6 +80,9 @@ jobs:
       - name: Install PlatformIO
         run: pip install --upgrade platformio
 
+      - name: Check alert catalog consistency
+        run: python3 tools/gen_alert_catalog.py --check
+
       - name: Run firmware host unit test (Experimental)
         working-directory: firmware
         run: |

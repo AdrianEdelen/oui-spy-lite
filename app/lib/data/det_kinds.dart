@@ -18,6 +18,8 @@
 //
 // A mesh sensor's detection is its own type, SENSE (firmware lib/oui_mesh/src/sense_core.h
 // SENSE_DTYPE), what matched naming the sensor: "radar", someone a mesh radar sees (a person).
+import 'alert_catalog_gen.dart';
+import 'exp_flags.dart';
 import 'model.dart';
 
 enum DetKind { flock, police, glasses, tracker, drone, meshtastic, person, sensor }
@@ -121,6 +123,56 @@ const _droneTerms = [
   '08aa',
 ];
 
+String _stripSepLower(String s) => s.toLowerCase().replaceAll(':', '').replaceAll('-', '');
+
+String _stripPresetPrefix(String descr) {
+  final lower = descr.toLowerCase();
+  for (final c in alertCategories) {
+    for (final p in c.presetPrefixes) {
+      if (lower.startsWith(p.toLowerCase())) {
+        return descr.substring(p.length).trimLeft();
+      }
+    }
+  }
+  return descr;
+}
+
+String? _classifyCategoryId({
+  required String type,
+  required String match,
+  String descr = '',
+  String name = '',
+  String mac = '',
+}) {
+  final mLower = match.toLowerCase();
+  final mNorm = _stripSepLower(match);
+  final macNorm = _stripSepLower(mac);
+  final bodyLower = _stripPresetPrefix(descr).toLowerCase();
+  final nameLower = name.toLowerCase();
+  final descrLower = descr.toLowerCase();
+
+  // Pass 1: exact matches, tokens (raw & colon/dash-stripped), and device terms on prefix-stripped description.
+  for (final c in alertCategoriesByClassifyOrder) {
+    for (final ex in c.exactMatches) {
+      if (mLower == ex) return c.id;
+    }
+    for (final tok in c.matchTokens) {
+      if (mLower.contains(tok) || mNorm.contains(tok) || macNorm.contains(tok)) return c.id;
+    }
+    for (final term in c.matchTerms) {
+      if (bodyLower.contains(term) || mLower.contains(term) || nameLower.contains(term)) return c.id;
+    }
+  }
+
+  // Pass 2: preset prefix fallback so new signatures added to a preset inherit its category automatically.
+  for (final c in alertCategoriesByClassifyOrder) {
+    for (final p in c.presetPrefixes) {
+      if (descrLower.startsWith(p.toLowerCase())) return c.id;
+    }
+  }
+  return null;
+}
+
 /// Classify a detection from structured signature match and text metadata.
 KindOf? classifyDetection({
   required String type,
@@ -134,6 +186,60 @@ KindOf? classifyDetection({
   final t = type.toUpperCase();
   if (t == 'RID') return const KindOf(DetKind.drone, 'Drone (Remote ID)');
   final hay = '$type $match $descr $name $mac'.toLowerCase();
+
+  if (ExpFlags.customAlertTones) {
+    final catId = _classifyCategoryId(type: type, match: match, descr: descr, name: name, mac: mac);
+    switch (catId) {
+      case 'flock':
+        final what = hay.contains('penguin')
+            ? 'Flock Penguin battery'
+            : hay.contains('raven')
+            ? 'Raven acoustic sensor'
+            : hay.contains('genetec')
+            ? 'Genetec plate reader'
+            : 'Flock / ALPR camera';
+        return KindOf(DetKind.flock, what);
+      case 'police':
+        final what = hay.contains('axon') || hay.contains('taser')
+            ? 'Axon / TASER'
+            : hay.contains('i-pro') || hay.contains('ipro')
+            ? 'i-PRO body cam'
+            : hay.contains('motorola')
+            ? 'Motorola Solutions'
+            : hay.contains('watchguard')
+            ? 'WatchGuard camera'
+            : hay.contains('digital ally')
+            ? 'Digital Ally camera'
+            : hay.contains('shotspotter')
+            ? 'ShotSpotter sensor'
+            : 'Police / body cam';
+        return KindOf(DetKind.police, what);
+      case 'glasses':
+        final what = hay.contains('ray-ban') || hay.contains('rayban') || hay.contains('wayfarer') || hay.contains('meta') || hay.contains('oakley')
+            ? 'Meta / Ray-Ban glasses'
+            : hay.contains('snap') || hay.contains('spectacles')
+            ? 'Snap Spectacles'
+            : hay.contains('gopro')
+            ? 'GoPro camera'
+            : hay.contains('insta360')
+            ? 'Insta360 camera'
+            : hay.contains('plaud')
+            ? 'PLAUD recorder'
+            : 'Smart glasses / wearable';
+        return KindOf(DetKind.glasses, what);
+      case 'tracker':
+        return const KindOf(DetKind.tracker, 'Tracker');
+      case 'drone':
+        return const KindOf(DetKind.drone, 'Drone');
+      case 'hit':
+        return null;
+    }
+    if (descr.toUpperCase().startsWith('DRONE')) {
+      return const KindOf(DetKind.drone, 'Drone');
+    }
+    return null;
+  }
+
   if (_flockTerms.any(hay.contains)) {
     final what = hay.contains('penguin')
         ? 'Flock Penguin battery'

@@ -36,3 +36,9 @@
 #ifndef OUISPY_EXP_DETECTOR_ONLY
 #define OUISPY_EXP_DETECTOR_ONLY OUISPY_EXPERIMENTAL
 #endif
+
+/* Catalog-driven alert categories & per-category customizable board piezo tones
+ * (buzzcfg, buzztone, buzzplay, 32-bit cmask32, and dynamic category metadata). */
+#ifndef OUISPY_EXP_CUSTOM_ALERT_TONES
+#define OUISPY_EXP_CUSTOM_ALERT_TONES OUISPY_EXPERIMENTAL
+#endif

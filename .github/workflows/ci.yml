@@ -34,6 +34,9 @@ jobs:
       - name: Install PlatformIO
         run: pip install --upgrade platformio
 
+      - name: Check alert catalog consistency
+        run: python3 tools/gen_alert_catalog.py --check
+
       - name: Run buzzer host unit test (Stable + Experimental)
         working-directory: firmware
         run: |

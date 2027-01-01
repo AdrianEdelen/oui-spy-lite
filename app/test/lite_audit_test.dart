@@ -1135,6 +1135,91 @@ void main() {
     expect(prefs.getString('lite_fw_channel'), second.$2);
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets('26. custom alert tones: BUZZCFG discovery, setBuzzTone/resetBuzzTones call-and-response, reset, and UI gating', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    FlutterSecureStorage.setMockInitialValues({});
+    final m = Model();
+    final s = Settings();
+    await s.load();
+    Board.I.reset();
+    Board.I.detach();
+    final link = _FakeLineLink(label: 'fake-usb');
+    final usbMesh = LocalMesh(m, link, store: MeshStore.test(null, false));
+    await usbMesh.start();
+    App.I = App.forTest(m, s, Dashboard(m, s))..usb = usbMesh;
+    App.I.rewire();
+    applyReconTheme(reconThemeIndex(s.theme));
+
+    const buzzCfgLine =
+        'BUZZCFG {"v":1,"vol":50,"on":1,"mask":127,'
+        '"tones":[{"id":"off","label":"Silent"},{"id":"pip","label":"Single pip"},{"id":"quick_trill","label":"Quick trill"}],'
+        '"cats":[{"id":"flock","label":"Flock / ALPR camera","bit":1,"on":1,"tone":"pip","default_tone":"pip"},'
+        '{"id":"hit","label":"Other hits","bit":0,"on":1,"tone":"pip","default_tone":"pip"}]}';
+
+    link.emit('TLM {"v":1,"id":"A1B2C3","kind":"ouispyblue","app":"detector","wdon":0,"bvol":50,"bmask":127,"bon":1,"lon":1}');
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 30)));
+    link.emit(buzzCfgLine);
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 30)));
+
+    if (!ExpFlags.customAlertTones) {
+      expect(Board.I.buzzCats, isNull);
+      expect(Board.I.buzzTones, isNull);
+      expect((await tester.runAsync(() => Board.I.setBuzzTone('flock', 'quick_trill')))!.ok, isFalse);
+      expect((await tester.runAsync(() => Board.I.resetBuzzTones()))!.ok, isFalse);
+
+      await tester.pumpWidget(const OuiSpyApp(home: ReconPage(title: 'Settings', body: LiteSettingsView())));
+      await tester.pumpAndSettle();
+      expect(find.text('Board Alert Tones'), findsNothing);
+    } else {
+      expect(Board.I.buzzCatCount, 2);
+      expect(Board.I.buzzCats!.length, 2);
+      expect(Board.I.buzzTones!.length, 3);
+      expect(Board.I.buzzCatTone('flock'), 'pip');
+
+      // Unknown category/tone rejected before touching wire.
+      final sentBefore = link.sent.length;
+      expect((await tester.runAsync(() => Board.I.setBuzzTone('bogus', 'pip')))!.ok, isFalse);
+      expect((await tester.runAsync(() => Board.I.setBuzzTone('flock', 'bogus')))!.ok, isFalse);
+      expect(link.sent.length, sentBefore);
+
+      // ERR leaves board state unchanged.
+      link.onSend = (cmd) {
+        if (cmd == 'buzztone flock quick_trill') link.emit('ERR buzztone bad');
+      };
+      expect((await tester.runAsync(() => Board.I.setBuzzTone('flock', 'quick_trill')))!.ok, isFalse);
+      expect(Board.I.buzzCatTone('flock'), 'pip');
+
+      // OK confirms and updates state.
+      link.onSend = (cmd) {
+        if (cmd == 'buzztone flock quick_trill') link.emit('OK buzztone flock quick_trill');
+        if (cmd == 'buzztest quick_trill') link.emit('OK buzztest tone:quick_trill');
+        if (cmd == 'buzztone reset') link.emit('OK buzztone reset');
+      };
+      expect((await tester.runAsync(() => Board.I.setBuzzTone('flock', 'quick_trill')))!.ok, isTrue);
+      expect(Board.I.buzzCatTone('flock'), 'quick_trill');
+      expect((await tester.runAsync(() => Board.I.testBoardBeep('quick_trill')))!.ok, isTrue);
+
+      await tester.pumpWidget(const OuiSpyApp(home: ReconPage(title: 'Settings', body: LiteSettingsView())));
+      await tester.pumpAndSettle();
+      expect(find.text('Board Alert Tones'), findsOneWidget);
+
+      expect((await tester.runAsync(() => Board.I.resetBuzzTones()))!.ok, isTrue);
+      expect(Board.I.buzzCatTone('flock'), 'pip');
+
+      Board.I.reset();
+      expect(Board.I.buzzTones, isNull);
+      expect(Board.I.buzzCats, isNull);
+      expect(Board.I.buzzCatCount, isNull);
+    }
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump(const Duration(milliseconds: 150));
+    Board.I.detach();
+    await tester.runAsync(() => usbMesh.stop());
+    await tester.pump(const Duration(seconds: 5));
+    Wardrive.I.cancelTimersForTest();
+  });
 }
 
 class _FakeLineLink implements LineLink {

@@ -38,7 +38,10 @@ RESET_REASONS = {
     15: "CPU lockup",
 }
 
-CYCLE_ORDER = ["flock", "police", "glasses", "tracker", "drone", "follow", "hit"]
+try:
+    from alert_catalog_gen import DEFAULT_CYCLE_ORDER
+except ImportError:
+    DEFAULT_CYCLE_ORDER = ("flock", "police", "glasses", "tracker", "follow", "drone", "hit")
 
 
 def redact(line: str) -> str:
@@ -115,6 +118,8 @@ class Snapshot:
     wd_ble1: int | None = None
     buzz_vol: int | None = None
     buzz_mask: int | None = None
+    buzz_cat_count: int | None = None
+    buzz_cat_ids: list[str] = field(default_factory=list)
     buzzer_on: bool | None = None
     led_on: bool | None = None
     ble_pct: int | None = None
@@ -146,6 +151,11 @@ class Snapshot:
         self.lines_heard += 1
         if len(self.raw_lines) < 60:
             self.raw_lines.append(redact(line))
+        if line.startswith("BUZZCFG "):
+            data = _try_json(line[8:])
+            if data is not None:
+                self._apply_buzzcfg(data)
+            return
         if line.startswith("DIAG "):
             data = _try_json(line[5:])
             if data is not None:
@@ -172,6 +182,21 @@ class Snapshot:
         if a:
             self.buzzer_on = a.group(1) == "1"
             self.led_on = a.group(2) == "1"
+
+    def _apply_buzzcfg(self, j: dict[str, Any]) -> None:
+        self.has_lite_fields = True
+        if "vol" in j:
+            self.buzz_vol = _int(j.get("vol"))
+        if "mask" in j:
+            self.buzz_mask = _int(j.get("mask"))
+        if "on" in j:
+            self.buzzer_on = _bool(j.get("on"))
+        cats = j.get("cats")
+        if isinstance(cats, list):
+            ids = [str(c["id"]) for c in cats if isinstance(c, dict) and c.get("id")]
+            if ids:
+                self.buzz_cat_ids = ids
+                self.buzz_cat_count = len(ids)
 
     def _apply_diag(self, j: dict[str, Any]) -> None:
         self.has_diag = True
@@ -207,6 +232,8 @@ class Snapshot:
             self.has_lite_fields = True
             self.buzz_vol = _int(j.get("bvol"))
             self.buzz_mask = _int(j.get("bmask"))
+        if "bcats" in j:
+            self.buzz_cat_count = _int(j.get("bcats"))
         if "bon" in j:
             self.buzzer_on = _bool(j.get("bon"))
         if "lon" in j:
@@ -572,7 +599,7 @@ def run_serial(
     tr = _SerialTransport(port, baud)
     tr.open()
     try:
-        for cmd in ("status", "diag", "tlm", "blescan", "det"):
+        for cmd in ("status", "diag", "tlm", "buzzcfg", "blescan", "det"):
             tr.send(cmd)
         for line in tr.read_lines(1.8):
             snap.ingest_line(line)
@@ -587,7 +614,7 @@ def run_serial(
             tr.send(f"buzzvol {vol} pip")
             tr.read_lines(0.4)
         if all_beeps and snap.has_lite_fields:
-            for cat in CYCLE_ORDER:
+            for cat in (snap.buzz_cat_ids or list(DEFAULT_CYCLE_ORDER)):
                 tr.send(f"buzztest {cat}")
                 tr.read_lines(1.0)
     finally:
@@ -693,7 +720,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--baud", type=int, default=115200, help="Serial baud rate (default 115200)")
     ap.add_argument("--sample-secs", type=float, default=5.0, help="RF intake sample window in seconds")
     ap.add_argument("--beep", action="store_true", help="Send a single volume preview pip (explicit write)")
-    ap.add_argument("--all-beeps", action="store_true", help="Cycle all 7 board alert melodies (explicit write)")
+    ap.add_argument("--all-beeps", action="store_true", help="Cycle all board alert melodies (explicit write)")
     ap.add_argument("--json", action="store_true", help="Print JSON report")
     ap.add_argument("--out", help="Write report output to file")
     ap.add_argument("--replay", help="Replay captured console lines from a text file instead of opening serial")

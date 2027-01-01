@@ -512,6 +512,9 @@ static uint8_t s_beepStep;                 // 0 the tone, 1 the LED alone, 2 the
 static esp_timer_handle_t s_beepTimer;
 
 static uint8_t catPriority(uint8_t cat) {
+#if OUISPY_EXP_CUSTOM_ALERT_TONES
+    return rb_buzz_cat_priority(cat);
+#else
     switch (cat) {
     case RB_CAT_FOLLOW:  return 7;
     case RB_CAT_FLOCK:   return 6;
@@ -521,6 +524,7 @@ static uint8_t catPriority(uint8_t cat) {
     case RB_CAT_DRONE:   return 2;
     default:             return 1;
     }
+#endif
 }
 
 static void beepAskCat(uint8_t n, uint8_t cat) {

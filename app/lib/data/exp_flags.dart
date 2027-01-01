@@ -23,4 +23,8 @@ abstract final class ExpFlags {
   /// Faster USB/BLE firmware flashing (`fwdata64` 4 KB Base64 chunks, legacy mode pause,
   /// and faster reconnect polling during self-update).
   static const bool fastUsbFlash = isExperimentalBuild;
+
+  /// Catalog-driven alert categories & per-category customizable board piezo tones
+  /// (`buzzcfg`, `buzztone`, `buzzplay`, and board tone picker in Settings).
+  static const bool customAlertTones = isExperimentalBuild;
 }

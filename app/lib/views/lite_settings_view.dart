@@ -3,8 +3,10 @@ import 'dart:async';
 import 'package:flutter/foundation.dart' show defaultTargetPlatform, TargetPlatform;
 import 'package:flutter/material.dart';
 
+import '../data/alert_catalog_gen.dart';
 import '../data/ble_link.dart';
 import '../data/blue_modes.dart';
+import '../data/exp_flags.dart';
 import '../data/firmware.dart';
 import '../data/repo_firmware.dart';
 import '../data/settings.dart';
@@ -186,6 +188,164 @@ class _LiteSettingsViewState extends State<LiteSettingsView> {
     } finally {
       if (mounted) setState(() => _catBusy = '');
     }
+  }
+
+  List<BoardBuzzCat> _displayBoardCats(Board b) {
+    final raw = List<BoardBuzzCat>.from(b.effectiveBuzzCats);
+    raw.sort((a, z) {
+      final oa = alertCategoryById(a.id)?.uiOrder ?? 1000 + a.bit;
+      final oz = alertCategoryById(z.id)?.uiOrder ?? 1000 + z.bit;
+      final cmp = oa.compareTo(oz);
+      return cmp != 0 ? cmp : a.bit.compareTo(z.bit);
+    });
+    return raw;
+  }
+
+  String _toneLabel(Board b, String id) {
+    for (final t in b.effectiveBuzzTones) {
+      if (t.id == id) return t.label;
+    }
+    return id;
+  }
+
+  void _openBoardTonesSheet() {
+    final b = Board.I;
+    if (!b.attached || !b.hasLiteFw || b.buzzCats == null || b.buzzCats!.isEmpty) return;
+    bool resetting = false;
+    showSheet(
+      context: context,
+      builder: (c) => StatefulBuilder(
+        builder: (c, setSheet) => ListenableBuilder(
+          listenable: b,
+          builder: (c, _) {
+            final cats = _displayBoardCats(b);
+            final hasCustom = cats.any((x) => x.tone != x.defaultTone);
+            return SafeArea(
+              child: ListView(
+                shrinkWrap: true,
+                padding: const EdgeInsets.fromLTRB(16, 4, 16, 20),
+                children: [
+                  const Text('Board Alert Tones', style: T.label),
+                  const SizedBox(height: 4),
+                  const Text('Changes apply to the board piezo buzzer only (not phone sounds).', style: T.meta),
+                  const SizedBox(height: 8),
+                  for (final cat in cats)
+                    ListTile(
+                      contentPadding: EdgeInsets.zero,
+                      leading: Icon(Ph.waveform, size: 20, color: cat.tone != cat.defaultTone ? C.accent : C.muted),
+                      title: Text(alertCategoryById(cat.id)?.label ?? cat.label, style: T.row.copyWith(fontSize: 14)),
+                      subtitle: Text(
+                        '${_toneLabel(b, cat.tone)}${cat.tone == cat.defaultTone ? ' · default' : ''}',
+                        style: T.meta,
+                      ),
+                      trailing: const Icon(Ph.caretRight, size: 16, color: C.muted),
+                      onTap: resetting ? null : () => _pickBoardToneSheet(cat),
+                    ),
+                  if (hasCustom) ...[
+                    const Divider(height: 20, color: C.line),
+                    Btn(
+                      resetting ? 'Resetting...' : 'Reset tones to defaults',
+                      icon: Ph.arrowsClockwise,
+                      kind: BtnKind.tonal,
+                      color: C.soft,
+                      onTap: resetting
+                          ? null
+                          : () async {
+                              setSheet(() => resetting = true);
+                              try {
+                                final res = await b.resetBuzzTones();
+                                if (!res.ok) {
+                                  App.I.m.toast('Board did not confirm tone reset: ${res.error}');
+                                  return;
+                                }
+                                App.I.m.toast('Board alert tones reset to defaults (confirmed)');
+                              } finally {
+                                if (c.mounted) setSheet(() => resetting = false);
+                              }
+                            },
+                    ),
+                  ],
+                ],
+              ),
+            );
+          },
+        ),
+      ),
+    );
+  }
+
+  void _pickBoardToneSheet(BoardBuzzCat cat) {
+    final b = Board.I;
+    if (!b.attached || !b.hasLiteFw) return;
+    String busyTone = '';
+    showSheet(
+      context: context,
+      builder: (c) => StatefulBuilder(
+        builder: (c, setSheet) => ListenableBuilder(
+          listenable: b,
+          builder: (c, _) {
+            final currentTone = b.buzzCatTone(cat.id);
+            final tones = b.effectiveBuzzTones;
+            return SafeArea(
+              child: ListView(
+                shrinkWrap: true,
+                padding: const EdgeInsets.fromLTRB(16, 4, 16, 20),
+                children: [
+                  Text('${alertCategoryById(cat.id)?.label ?? cat.label} tone', style: T.label),
+                  const SizedBox(height: 6),
+                  for (final t in tones)
+                    ListTile(
+                      contentPadding: EdgeInsets.zero,
+                      leading: Icon(
+                        t.id == currentTone ? Ph.checkCircle : Ph.waveform,
+                        size: 20,
+                        color: t.id == currentTone ? C.green : C.muted,
+                      ),
+                      title: Text(t.label, style: T.row.copyWith(fontSize: 14)),
+                      subtitle: t.id == cat.defaultTone ? const Text('Default', style: T.meta) : null,
+                      trailing: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          if (busyTone == t.id) ...[_spinner(), const SizedBox(width: 8)],
+                          if (t.id != 'off')
+                            TextButton(
+                              style: TextButton.styleFrom(
+                                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                                minimumSize: Size.zero,
+                                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                              ),
+                              onPressed: () async {
+                                final res = await b.testBoardBeep(t.id);
+                                if (!res.ok) App.I.m.toast('Board did not confirm test: ${res.error}');
+                              },
+                              child: Text('Test', style: TextStyle(fontFamily: sans, fontSize: 12.5, fontWeight: FontWeight.w600, color: C.accent)),
+                            ),
+                        ],
+                      ),
+                      onTap: busyTone.isNotEmpty
+                          ? null
+                          : () async {
+                              setSheet(() => busyTone = t.id);
+                              try {
+                                final res = await b.setBuzzTone(cat.id, t.id);
+                                if (!res.ok) {
+                                  App.I.m.toast('Board did not confirm tone: ${res.error}');
+                                  return;
+                                }
+                                App.I.m.toast('${alertCategoryById(cat.id)?.label ?? cat.label} tone set to ${t.label} (confirmed)');
+                                if (c.mounted) Navigator.pop(c);
+                              } finally {
+                                if (c.mounted) setSheet(() => busyTone = '');
+                              }
+                            },
+                    ),
+                ],
+              ),
+            );
+          },
+        ),
+      ),
+    );
   }
 
   void _openMutedSheet() {
@@ -537,6 +697,24 @@ class _LiteSettingsViewState extends State<LiteSettingsView> {
                           const SizedBox(height: 8),
                           if (b.buzzCatMask == null)
                             const Text('Syncing board alert categories...', style: T.meta)
+                          else if (ExpFlags.customAlertTones)
+                            Wrap(
+                              spacing: 6,
+                              runSpacing: 6,
+                              children: [
+                                for (final cat in _displayBoardCats(b))
+                                  () {
+                                    final on = b.buzzCatState(cat.bit) == true;
+                                    final label = alertCategoryById(cat.id)?.label ?? cat.label;
+                                    return Chip2(
+                                      label,
+                                      on: on,
+                                      off: _catBusy.isNotEmpty,
+                                      onTap: () => unawaited(_toggleBoardCat(cat.id, label, !on)),
+                                    );
+                                  }(),
+                              ],
+                            )
                           else
                             Wrap(
                               spacing: 6,
@@ -558,6 +736,20 @@ class _LiteSettingsViewState extends State<LiteSettingsView> {
                         ],
                       ),
                     ),
+                    if (ExpFlags.customAlertTones && b.buzzCats != null && b.buzzCats!.isNotEmpty) ...[
+                      const Divider(indent: 16, endIndent: 16, color: C.line),
+                      Tile(
+                        icon: Ph.waveform,
+                        color: C.accent,
+                        title: 'Board Alert Tones',
+                        subtitle: const Text('Customize the board piezo melody for each alert category', style: T.meta),
+                        trailing: Text(
+                          '${b.buzzCats!.where((c) => c.tone != c.defaultTone).length} custom',
+                          style: T.meta,
+                        ),
+                        onTap: _openBoardTonesSheet,
+                      ),
+                    ],
                   ],
                   const Divider(indent: 16, endIndent: 16, color: C.line),
                   Padding(
