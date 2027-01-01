@@ -756,6 +756,88 @@ void main() {
     expect(sim.staged, isTrue);
     expect(sim.received.toBytes(), img.bytes);
   });
+
+  test('13. recovers from torn TLM-interleaved fwdata replies while still failing fatal flash errors', () async {
+    final img = _makeTestImage();
+    var sentTornOkSuffix = false;
+    var sentTornOkPrefix = false;
+    var sentTornExpectedOff = false;
+    var sentTornExpectedDigits = false;
+    var resentAfterTorn = false;
+    late final _BoardSim sim;
+    sim = _BoardSim(
+      fast: false,
+      b64Cap: null,
+      mode: 'mesh',
+      onData: (cmd, off, chunk, emit) {
+        if (off == 0 && !sentTornOkSuffix) {
+          sentTornOkSuffix = true;
+          final end = off + chunk.length;
+          sim.received.add(chunk);
+          sim.chunkSizes.add(chunk.length);
+          emit('OK fwdata ${end}TLM {"v":1,"id":"${sim.id}","up":130}');
+          return true;
+        }
+        if (off == 1024 && !sentTornOkPrefix) {
+          sentTornOkPrefix = true;
+          final end = off + chunk.length;
+          sim.received.add(chunk);
+          sim.chunkSizes.add(chunk.length);
+          emit('TLM {"v":1,"id":"${sim.id}","up":131}OK fwdata $end');
+          return true;
+        }
+        if (off == 2048 && !sentTornExpectedOff) {
+          sentTornExpectedOff = true;
+          emit('ERR fwdata: expected offTLM {"v":1,"id":"${sim.id}","up":132}');
+          return true;
+        }
+        if (off == 2048 && !sentTornExpectedDigits) {
+          sentTornExpectedDigits = true;
+          emit('ERR fwdata: expected offset 204TLM {"v":1,"id":"${sim.id}","up":133}');
+          return true;
+        }
+        if (off == 2048 && sentTornExpectedDigits && !resentAfterTorn) {
+          resentAfterTorn = true;
+          emit('ERR fwdata: expected offset 2048');
+          return true;
+        }
+        return false;
+      },
+    );
+    final env = await _setupUsb(sim);
+    addTearDown(() => env.mesh.stop());
+
+    await FwRun.I.run([sim.id], img: img);
+    await _waitForRunDone();
+
+    expect(sentTornOkSuffix, isTrue);
+    expect(sentTornOkPrefix, isTrue);
+    expect(sentTornExpectedOff, isTrue);
+    expect(sentTornExpectedDigits, isTrue);
+    expect(resentAfterTorn, isTrue);
+    expect(sim.staged, isTrue);
+    expect(sim.received.toBytes(), img.bytes);
+
+    // Fatal flash write error must still abort immediately.
+    final fatalSim = _BoardSim(
+      fast: false,
+      b64Cap: null,
+      mode: 'mesh',
+      onData: (cmd, off, chunk, emit) {
+        if (off == 0) {
+          emit('ERR fwdata: flash write failed');
+          return true;
+        }
+        return false;
+      },
+    );
+    final fatalEnv = await _setupUsb(fatalSim);
+    addTearDown(() => fatalEnv.mesh.stop());
+    await FwRun.I.run([fatalSim.id], img: img);
+    await _waitForRunDone();
+    expect(fatalSim.staged, isFalse);
+    expect(FwRun.I.error, contains('flash write failed'));
+  });
   });
 
   test('7. Stable build ignores fast/b64 advertisement, skips mode pause, and sends 512 B fwdata hex', skip: ExpFlags.fastUsbFlash ? 'Only applies when ExpFlags.fastUsbFlash is false' : null, () async {
@@ -805,6 +887,30 @@ void main() {
 
     expect(quietSentResult, isTrue);
     expect(sim.commands.any((c) => c.startsWith('gps ')), isTrue);
+  });
+
+  test('Stable build preserves failure on torn expected offTLM reply', skip: ExpFlags.fastUsbFlash ? 'Only applies when ExpFlags.fastUsbFlash is false' : null, () async {
+    final img = _makeTestImage();
+    late final _BoardSim sim;
+    sim = _BoardSim(
+      fast: false,
+      b64Cap: null,
+      mode: 'mesh',
+      onData: (cmd, off, chunk, emit) {
+        if (off == 0) {
+          emit('ERR fwdata: expected offTLM {"v":1,"id":"${sim.id}","up":130}');
+          return true;
+        }
+        return false;
+      },
+    );
+    final env = await _setupUsb(sim);
+    addTearDown(() => env.mesh.stop());
+
+    await FwRun.I.run([sim.id], img: img);
+    await _waitForRunDone();
+    expect(sim.staged, isFalse);
+    expect(FwRun.I.error, contains('expected offTLM'));
   });
 }
 

@@ -459,10 +459,32 @@ class _FwStageJob extends _Job {
   _Step _staged(String l, {bool skipped = false, bool recovered = false}) =>
       _Step.done({'ok': true, 'reply': l, 'size': img.length, 'sha256': sha, if (skipped) 'skipped': true, if (recovered) 'recovered': true});
 
+  static bool _isTornFwDataErr(String l) {
+    if (l.contains('no fwbegin') || l.contains('past the announced size') || l.contains('flash write failed')) {
+      return false;
+    }
+    return l.contains('expected off') ||
+        l.contains('TLM {') ||
+        l.contains('RST {') ||
+        l.contains('GPS {') ||
+        l.contains('DET {') ||
+        l.contains('OTA {');
+  }
+
   @override
   _Step? reply(String l) {
     final o = _otaOf(l);
-    if (o == null && !l.startsWith('OK fw') && !l.startsWith('ERR fw') && !(useB64 && l.startsWith('ERR usage'))) return null;
+    if (o == null && !l.startsWith('OK fw') && !l.startsWith('ERR fw') && !(useB64 && l.startsWith('ERR usage'))) {
+      if (ExpFlags.fastUsbFlash) {
+        final okIdx = l.indexOf('OK fw');
+        final errIdx = l.indexOf('ERR fw');
+        final idx = (okIdx >= 0 && errIdx >= 0) ? math.min(okIdx, errIdx) : math.max(okIdx, errIdx);
+        if (idx < 0) return null;
+        l = l.substring(idx);
+      } else {
+        return null;
+      }
+    }
     switch (phase) {
       case 'probe':
         // the last send's report line comes first: only the idle line says what is staged
@@ -493,14 +515,14 @@ class _FwStageJob extends _Job {
         return null;
       case 'data':
         if (o != null) return null;
-        final ok = RegExp(r'^OK fwdata (\d+)$').firstMatch(l);
+        final ok = (ExpFlags.fastUsbFlash ? RegExp(r'^OK fwdata (\d+)(?:$|[^0-9])') : RegExp(r'^OK fwdata (\d+)$')).firstMatch(l);
         if (ok != null) {
           if (int.parse(ok.group(1)!) != _end) return null; // a stale reply to a resent line
           off = _end;
           misses = 0;
           return _next();
         }
-        final exp = RegExp(r'expected offset (\d+)').firstMatch(l);
+        final exp = (ExpFlags.fastUsbFlash ? RegExp(r'expected offset (\d+)(?:\s|$)') : RegExp(r'expected offset (\d+)')).firstMatch(l);
         if (exp != null) {
           // the node has a different byte count than we think: carry on from there
           final n = int.parse(exp.group(1)!);
@@ -510,6 +532,10 @@ class _FwStageJob extends _Job {
           return _next();
         }
         if (l.startsWith('ERR fwdata') || (useB64 && l.startsWith('ERR usage'))) {
+          if (ExpFlags.fastUsbFlash && _isTornFwDataErr(l)) {
+            if (++misses > 20) return _Step.fail('the board kept returning torn replies at byte $off');
+            return _Step.send(_data());
+          }
           if (!l.contains('bad b64') && !l.contains('bad hex') && !(useB64 && l.contains('usage'))) {
             return _Step.fail(l.substring(4));
           }
@@ -931,7 +957,8 @@ class LocalMesh implements Backend {
         l.startsWith('WIPE ') ||
         l.startsWith('OTA ') ||
         l.startsWith('ALIAS ') ||
-        l.startsWith('C5 {')) {
+        l.startsWith('C5 {') ||
+        (ExpFlags.fastUsbFlash && staging && (l.contains('OK fw') || l.contains('ERR fw')))) {
       _reply(l);
     }
     try {
