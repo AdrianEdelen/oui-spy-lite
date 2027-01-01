@@ -25,6 +25,11 @@ on:
         required: false
         default: false
         type: boolean
+      run_tests:
+        description: 'Run flutter analyze and flutter test before building (skipped by default since CI runs them)'
+        required: false
+        default: false
+        type: boolean
 
 concurrency:
   group: experimental-prerelease
@@ -126,8 +131,9 @@ jobs:
           path: |
             ~/.platformio
             ~/.cache/pip
-          key: pio-${{ runner.os }}-${{ hashFiles('firmware/common.ini', 'firmware/ouispy/platformio.ini') }}
+          key: pio-v2-${{ runner.os }}-${{ hashFiles('firmware/common.ini', 'firmware/ouispy/platformio.ini', 'tools/ci_setup_pio_tools.sh') }}
           restore-keys: |
+            pio-v2-${{ runner.os }}-
             pio-${{ runner.os }}-
 
       - name: Cache PlatformIO libdeps
@@ -145,18 +151,15 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: ~/.ccache
-          key: pio-ccache-${{ runner.os }}-${{ hashFiles('firmware/common.ini', 'firmware/ouispy/platformio.ini') }}-${{ github.sha }}
+          key: pio-ccache-exp-${{ runner.os }}-${{ hashFiles('firmware/common.ini', 'firmware/ouispy/platformio.ini') }}-${{ github.sha }}
           restore-keys: |
-            pio-ccache-${{ runner.os }}-${{ hashFiles('firmware/common.ini', 'firmware/ouispy/platformio.ini') }}-
+            pio-ccache-ci-${{ runner.os }}-${{ hashFiles('firmware/common.ini', 'firmware/ouispy/platformio.ini') }}-
+            pio-ccache-exp-${{ runner.os }}-${{ hashFiles('firmware/common.ini', 'firmware/ouispy/platformio.ini') }}-
             pio-ccache-${{ runner.os }}-
 
-      - name: Ensure ccache is installed
+      - name: Setup cached PlatformIO & ccache
         if: steps.plan.outputs.should_build == 'true' && steps.plan.outputs.need_fw_build == 'true'
-        run: command -v ccache >/dev/null 2>&1 || (sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends ccache)
-
-      - name: Install PlatformIO
-        if: steps.plan.outputs.should_build == 'true' && steps.plan.outputs.need_fw_build == 'true'
-        run: pip install --upgrade platformio
+        run: bash tools/ci_setup_pio_tools.sh
 
       - name: Check alert catalog consistency
         if: steps.plan.outputs.should_build == 'true' && steps.plan.outputs.need_fw_build == 'true'
@@ -191,7 +194,7 @@ jobs:
         uses: actions/cache/save@v4
         with:
           path: ~/.ccache
-          key: pio-ccache-${{ runner.os }}-${{ hashFiles('firmware/common.ini', 'firmware/ouispy/platformio.ini') }}-${{ github.sha }}
+          key: pio-ccache-exp-${{ runner.os }}-${{ hashFiles('firmware/common.ini', 'firmware/ouispy/platformio.ini') }}-${{ github.sha }}
 
       - name: Verify firmware artifact paths
         if: steps.plan.outputs.should_build == 'true'
@@ -210,7 +213,7 @@ jobs:
 
       - name: Setup Java
         if: steps.plan.outputs.should_build == 'true'
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '21'
@@ -218,6 +221,8 @@ jobs:
       - name: Setup Gradle
         if: steps.plan.outputs.should_build == 'true'
         uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-cleanup: never
 
       - name: Setup Flutter
         if: steps.plan.outputs.should_build == 'true'
@@ -233,7 +238,7 @@ jobs:
         run: flutter pub get
 
       - name: Analyze Flutter app
-        if: steps.plan.outputs.should_build == 'true'
+        if: steps.plan.outputs.should_build == 'true' && inputs.run_tests == true
         working-directory: app
         run: |
           flutter analyze --no-pub 2>&1 | tee /tmp/analyze.log
@@ -243,7 +248,7 @@ jobs:
           fi
 
       - name: Run Flutter tests (Experimental flags)
-        if: steps.plan.outputs.should_build == 'true'
+        if: steps.plan.outputs.should_build == 'true' && inputs.run_tests == true
         working-directory: app
         env:
           SHORT_SHA: ${{ steps.plan.outputs.short_sha }}
@@ -270,9 +275,30 @@ jobs:
             echo "No release keystore secrets set; falling back to debug signing key."
           fi
 
-      - name: Accept Android SDK licenses
+      - name: Select preinstalled Android NDK
         if: steps.plan.outputs.should_build == 'true'
-        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null 2>&1 || true
+        run: |
+          set -euo pipefail
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          NDK_DIR="$SDK_ROOT/ndk"
+          CHOSEN=""
+          if [ -d "$NDK_DIR" ]; then
+            CHOSEN="$(find "$NDK_DIR" -mindepth 1 -maxdepth 1 -type d -exec basename {} \; \
+              | grep -E '^(28|29)\.' | sort -V | tail -n 1 || true)"
+            if [ -z "$CHOSEN" ]; then
+              CHOSEN="$(find "$NDK_DIR" -mindepth 1 -maxdepth 1 -type d -exec basename {} \; \
+                | grep -E '^[3-9][0-9]*\.' | sort -V | tail -n 1 || true)"
+            fi
+          fi
+          if [ -n "$CHOSEN" ] && [ -f "$NDK_DIR/$CHOSEN/source.properties" ]; then
+            echo "ANDROID_NDK_VERSION=$CHOSEN" >> "$GITHUB_ENV"
+            echo "Using preinstalled Android NDK: $CHOSEN"
+          else
+            echo "No suitable preinstalled NDK 28+/29+/30+ found under $NDK_DIR; using Flutter default."
+          fi
+          if [ -z "$CHOSEN" ] || [ ! -f "$SDK_ROOT/licenses/android-sdk-license" ]; then
+            yes | "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null 2>&1 || true
+          fi
 
       - name: Compute experimental version metadata
         if: steps.plan.outputs.should_build == 'true'

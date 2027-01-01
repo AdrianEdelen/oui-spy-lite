@@ -17,6 +17,9 @@ plugins {
 android {
     namespace = "com.colonelpanic.ouispy.ouispy_mesh"
     compileSdk = 36
+    System.getenv("ANDROID_NDK_VERSION")?.trim()?.takeIf { it.isNotEmpty() }?.let {
+        ndkVersion = it
+    }
 
     compileOptions {
         // flutter_local_notifications uses java.time

@@ -69,7 +69,7 @@ jobs:
               while IFS= read -r f; do
                 [ -z "$f" ] && continue
                 case "$f" in
-                  firmware/*|shared/*|tools/gen_alert_catalog.py|tools/alert_catalog_gen.py|tools/sync_firmware.py|tools/ouispy_doctor.py|tools/test_ouispy_doctor.py|tools/run_host_tests.sh|.github/workflows/ci.yml)
+                  firmware/*|shared/*|tools/gen_alert_catalog.py|tools/alert_catalog_gen.py|tools/sync_firmware.py|tools/ouispy_doctor.py|tools/test_ouispy_doctor.py|tools/run_host_tests.sh|tools/ci_setup_pio_tools.sh|.github/workflows/ci.yml)
                     FW=true
                     ;;
                 esac
@@ -116,8 +116,9 @@ jobs:
           path: |
             ~/.platformio
             ~/.cache/pip
-          key: pio-${{ runner.os }}-${{ hashFiles('firmware/common.ini', 'firmware/ouispy/platformio.ini') }}
+          key: pio-v2-${{ runner.os }}-${{ hashFiles('firmware/common.ini', 'firmware/ouispy/platformio.ini', 'tools/ci_setup_pio_tools.sh') }}
           restore-keys: |
+            pio-v2-${{ runner.os }}-
             pio-${{ runner.os }}-
 
       - name: Cache PlatformIO libdeps
@@ -133,16 +134,14 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: ~/.ccache
-          key: pio-ccache-${{ runner.os }}-${{ hashFiles('firmware/common.ini', 'firmware/ouispy/platformio.ini') }}-${{ github.sha }}
+          key: pio-ccache-ci-${{ runner.os }}-${{ hashFiles('firmware/common.ini', 'firmware/ouispy/platformio.ini') }}-${{ github.sha }}
           restore-keys: |
-            pio-ccache-${{ runner.os }}-${{ hashFiles('firmware/common.ini', 'firmware/ouispy/platformio.ini') }}-
+            pio-ccache-ci-${{ runner.os }}-${{ hashFiles('firmware/common.ini', 'firmware/ouispy/platformio.ini') }}-
+            pio-ccache-exp-${{ runner.os }}-${{ hashFiles('firmware/common.ini', 'firmware/ouispy/platformio.ini') }}-
             pio-ccache-${{ runner.os }}-
 
-      - name: Ensure ccache is installed
-        run: command -v ccache >/dev/null 2>&1 || (sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends ccache)
-
-      - name: Install PlatformIO
-        run: pip install --upgrade platformio
+      - name: Setup cached PlatformIO & ccache
+        run: bash tools/ci_setup_pio_tools.sh
 
       - name: Run C++ host unit tests (Stable + Experimental)
         run: bash tools/run_host_tests.sh --mode both
@@ -173,7 +172,7 @@ jobs:
         uses: actions/cache/save@v4
         with:
           path: ~/.ccache
-          key: pio-ccache-${{ runner.os }}-${{ hashFiles('firmware/common.ini', 'firmware/ouispy/platformio.ini') }}-${{ github.sha }}
+          key: pio-ccache-ci-${{ runner.os }}-${{ hashFiles('firmware/common.ini', 'firmware/ouispy/platformio.ini') }}-${{ github.sha }}
 
   app:
     name: App (analyze + dual-mode tests)
@@ -195,22 +194,70 @@ jobs:
       - name: Install dependencies
         run: flutter pub get
 
-      - name: Analyze (fail on errors or warnings)
+      - name: Restore Flutter test kernel cache
+        id: test_dill_restore
+        uses: actions/cache/restore@v4
+        with:
+          path: app/build/test_cache
+          key: flutter-test-dill-${{ runner.os }}-${{ hashFiles('app/pubspec.lock') }}-${{ github.sha }}
+          restore-keys: |
+            flutter-test-dill-${{ runner.os }}-${{ hashFiles('app/pubspec.lock') }}-
+            flutter-test-dill-${{ runner.os }}-
+
+      - name: Analyze & run tests in parallel (Stable + Experimental + RC)
         run: |
-          flutter analyze --no-pub 2>&1 | tee /tmp/analyze.log
-          if grep -E '^\s*(error|warning)\s+•' /tmp/analyze.log; then
-            echo "Analyzer reported errors or warnings."
-            exit 1
+          flutter analyze --no-pub > /tmp/analyze.log 2>&1 &
+          PID_ANALYZE=$!
+          flutter test --no-pub -j 2 > /tmp/test_stable.log 2>&1 &
+          PID_STABLE=$!
+          flutter test --no-pub -j 2 --dart-define=APP_CHANNEL=experimental --dart-define=APP_BUILD_SHA=ci00000 > /tmp/test_exp.log 2>&1 &
+          PID_EXP=$!
+          flutter test --no-pub --dart-define=APP_RC=true test/stable_invariance_test.dart > /tmp/test_rc.log 2>&1 &
+          PID_RC=$!
+
+          RC_ANALYZE=0; wait "$PID_ANALYZE" || RC_ANALYZE=$?
+          RC_STABLE=0; wait "$PID_STABLE" || RC_STABLE=$?
+          RC_EXP=0; wait "$PID_EXP" || RC_EXP=$?
+          RC_RC=0; wait "$PID_RC" || RC_RC=$?
+
+          echo "::group::Analyze (exit=$RC_ANALYZE)"
+          cat /tmp/analyze.log
+          echo "::endgroup::"
+          echo "::group::Tests — Stable (exit=$RC_STABLE)"
+          cat /tmp/test_stable.log
+          echo "::endgroup::"
+          echo "::group::Tests — Experimental (exit=$RC_EXP)"
+          cat /tmp/test_exp.log
+          echo "::endgroup::"
+          echo "::group::Tests — RC (exit=$RC_RC)"
+          cat /tmp/test_rc.log
+          echo "::endgroup::"
+
+          FAILED=0
+          if [ "$RC_ANALYZE" -ne 0 ] || grep -E '^\s*(error|warning)\s+•' /tmp/analyze.log; then
+            echo "Analyzer reported errors or warnings (exit=$RC_ANALYZE)."
+            FAILED=1
           fi
+          if [ "$RC_STABLE" -ne 0 ]; then
+            echo "Stable tests failed (exit=$RC_STABLE)."
+            FAILED=1
+          fi
+          if [ "$RC_EXP" -ne 0 ]; then
+            echo "Experimental tests failed (exit=$RC_EXP)."
+            FAILED=1
+          fi
+          if [ "$RC_RC" -ne 0 ]; then
+            echo "RC packaging test failed (exit=$RC_RC)."
+            FAILED=1
+          fi
+          exit "$FAILED"
 
-      - name: Run tests (Stable flags)
-        run: flutter test --no-pub -j "$(nproc)"
-
-      - name: Run tests (Experimental flags)
-        run: flutter test --no-pub -j "$(nproc)" --dart-define=APP_CHANNEL=experimental --dart-define=APP_BUILD_SHA=ci00000
-
-      - name: Run tests (RC packaging flag)
-        run: flutter test --no-pub --dart-define=APP_RC=true test/stable_invariance_test.dart
+      - name: Save Flutter test kernel cache
+        if: github.ref == 'refs/heads/main' && steps.test_dill_restore.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: app/build/test_cache
+          key: flutter-test-dill-${{ runner.os }}-${{ hashFiles('app/pubspec.lock') }}-${{ github.sha }}
 
   android-apk:
     name: Android APK (Stable compile + aapt2)
@@ -230,12 +277,14 @@ jobs:
 
       - uses: actions/checkout@v4
 
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '21'
 
       - uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-cleanup: never
 
       - uses: subosito/flutter-action@v2
         with:
@@ -243,8 +292,29 @@ jobs:
           channel: stable
           cache: true
 
-      - name: Accept Android SDK licenses
-        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null 2>&1 || true
+      - name: Select preinstalled Android NDK
+        run: |
+          set -euo pipefail
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          NDK_DIR="$SDK_ROOT/ndk"
+          CHOSEN=""
+          if [ -d "$NDK_DIR" ]; then
+            CHOSEN="$(find "$NDK_DIR" -mindepth 1 -maxdepth 1 -type d -exec basename {} \; \
+              | grep -E '^(28|29)\.' | sort -V | tail -n 1 || true)"
+            if [ -z "$CHOSEN" ]; then
+              CHOSEN="$(find "$NDK_DIR" -mindepth 1 -maxdepth 1 -type d -exec basename {} \; \
+                | grep -E '^[3-9][0-9]*\.' | sort -V | tail -n 1 || true)"
+            fi
+          fi
+          if [ -n "$CHOSEN" ] && [ -f "$NDK_DIR/$CHOSEN/source.properties" ]; then
+            echo "ANDROID_NDK_VERSION=$CHOSEN" >> "$GITHUB_ENV"
+            echo "Using preinstalled Android NDK: $CHOSEN"
+          else
+            echo "No suitable preinstalled NDK 28+/29+/30+ found under $NDK_DIR; using Flutter default."
+          fi
+          if [ -z "$CHOSEN" ] || [ ! -f "$SDK_ROOT/licenses/android-sdk-license" ]; then
+            yes | "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null 2>&1 || true
+          fi
 
       - name: Install Flutter dependencies
         working-directory: app
@@ -324,8 +394,9 @@ jobs:
           path: |
             ~/.platformio
             ~/.cache/pip
-          key: pio-${{ runner.os }}-${{ hashFiles('firmware/common.ini', 'firmware/ouispy/platformio.ini') }}
+          key: pio-v2-${{ runner.os }}-${{ hashFiles('firmware/common.ini', 'firmware/ouispy/platformio.ini', 'tools/ci_setup_pio_tools.sh') }}
           restore-keys: |
+            pio-v2-${{ runner.os }}-
             pio-${{ runner.os }}-
 
       - name: Restore PlatformIO libdeps
@@ -342,18 +413,15 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: ~/.ccache
-          key: pio-ccache-${{ runner.os }}-${{ hashFiles('firmware/common.ini', 'firmware/ouispy/platformio.ini') }}-${{ github.sha }}
+          key: pio-ccache-ci-${{ runner.os }}-${{ hashFiles('firmware/common.ini', 'firmware/ouispy/platformio.ini') }}-${{ github.sha }}
           restore-keys: |
-            pio-ccache-${{ runner.os }}-${{ hashFiles('firmware/common.ini', 'firmware/ouispy/platformio.ini') }}-
+            pio-ccache-ci-${{ runner.os }}-${{ hashFiles('firmware/common.ini', 'firmware/ouispy/platformio.ini') }}-
+            pio-ccache-exp-${{ runner.os }}-${{ hashFiles('firmware/common.ini', 'firmware/ouispy/platformio.ini') }}-
             pio-ccache-${{ runner.os }}-
 
-      - name: Ensure ccache is installed
+      - name: Setup cached PlatformIO & ccache
         if: steps.fw_diff.outputs.changed == 'true'
-        run: command -v ccache >/dev/null 2>&1 || (sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends ccache)
-
-      - name: Install PlatformIO
-        if: steps.fw_diff.outputs.changed == 'true'
-        run: pip install --upgrade platformio
+        run: bash tools/ci_setup_pio_tools.sh
 
       - name: Compare base vs head Stable ESP32-S3 ELF
         if: steps.fw_diff.outputs.changed == 'true'
