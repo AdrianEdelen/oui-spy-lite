@@ -74,6 +74,8 @@ class CheckStableInvarianceTest(unittest.TestCase):
             ("M", "app/lib/data/foo_gen.dart"),
             ("A", "app/lib/data/new_feature.dart"),
             ("A", "app/android/app/src/experimental/AndroidManifest.xml"),
+            ("A", "app/android/app/src/experimental/res/drawable/ic_launcher_badge_exp.xml"),
+            ("A", "app/android/app/src/rc/res/drawable/ic_launcher_badge_rc.xml"),
             ("M", "app/test/new_feature_test.dart"),
             ("M", "app/lib/views/lite_settings_view.dart"),
             ("M", "app/android/app/src/main/kotlin/com/colonelpanic/ouispy/ouispy_mesh/Foo.kt"),

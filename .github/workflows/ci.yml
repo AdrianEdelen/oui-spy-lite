@@ -175,7 +175,7 @@ jobs:
 
       - name: Verify APK badging and manifest with aapt2
         run: |
-          APK="app/build/app/outputs/flutter-apk/app-arm64-v8a-release.apk"
+          APK="app/build/app/outputs/flutter-apk/app-release.apk"
           AAPT2="$(find "$ANDROID_HOME/build-tools" -name aapt2 | sort -V | tail -n 1)"
           test -n "$AAPT2"
           BADGING="$("$AAPT2" dump badging "$APK")"
@@ -200,7 +200,7 @@ jobs:
           name: ci-stable-arm64-apk
           if-no-files-found: error
           retention-days: 3
-          path: app/build/app/outputs/flutter-apk/app-arm64-v8a-release.apk
+          path: app/build/app/outputs/flutter-apk/app-release.apk
 
   stable-invariance:
     name: Stable Invariance Guard (exp/* & feat/* PRs)

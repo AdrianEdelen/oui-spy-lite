@@ -103,7 +103,7 @@ def _is_always_allowed(path: str, status: str) -> bool:
         return True
     if path.startswith("app/lib/data/") and path.endswith("_gen.dart"):
         return True
-    if path.startswith("app/android/app/src/experimental/"):
+    if path.startswith("app/android/app/src/experimental/") or path.startswith("app/android/app/src/rc/"):
         return True
     if status == "A" and path.startswith("app/lib/") and path.endswith(".dart"):
         return True

@@ -65,9 +65,19 @@ android {
     defaultConfig.manifestPlaceholders["carCategory"] = if (carLists) "POI" else "NAVIGATION"
     defaultConfig.manifestPlaceholders["carWhole"] = "${!carLists}"
 
-    if (isExperimental && file("src/experimental/AndroidManifest.xml").exists()) {
-        sourceSets.getByName("release").manifest.srcFile("src/experimental/AndroidManifest.xml")
-        sourceSets.getByName("debug").manifest.srcFile("src/experimental/AndroidManifest.xml")
+    if (isExperimental) {
+        if (file("src/experimental/AndroidManifest.xml").exists()) {
+            sourceSets.getByName("release").manifest.srcFile("src/experimental/AndroidManifest.xml")
+            sourceSets.getByName("debug").manifest.srcFile("src/experimental/AndroidManifest.xml")
+        }
+        if (file("src/experimental/res").exists()) {
+            sourceSets.getByName("release").res.srcDir("src/experimental/res")
+            sourceSets.getByName("debug").res.srcDir("src/experimental/res")
+        }
+    }
+    if (isRc && file("src/rc/res").exists()) {
+        sourceSets.getByName("release").res.srcDir("src/rc/res")
+        sourceSets.getByName("debug").res.srcDir("src/rc/res")
     }
 
     val ksPath = System.getenv("KEYSTORE_PATH")
