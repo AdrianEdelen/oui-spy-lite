@@ -16,7 +16,7 @@ Streamlined 3-tab Android app and patched ESP32-S3 firmware for the regular 2-PC
 
 ---
 
-## Highlights (v0.3.0)
+## Highlights (v2027.1.0)
 
 ### Firmware (`ouispyblue-lite.bin`)
 - **Real piezo volume (`0–100%`, default `45%`):** NVS-persisted perceptual duty scaling across all buzzer output paths.
