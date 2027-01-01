@@ -4489,7 +4489,7 @@ void loop() {
     static unsigned long lastScanTime = 0;
     static unsigned long lastCleanupTime = 0;
     static unsigned long lastStatusTime = 0;
-#if defined(BOARD_OUISPY_RECON) && !defined(BOARD_OUISPY_XIAO)
+#if defined(BOARD_OUISPY_RECON) && (!defined(BOARD_OUISPY_XIAO) || OUISPY_EXP_FAST_USB_FLASH)
     // The Recon calls this from its screen's loop every pass (ModeManager::tick): run at most every
     // 100 ms, as the delay(100) at the end paces it elsewhere, without holding that loop for the 100 ms
     // (it held every screen to about eight passes a second, the thermal camera's picture 0.1 s late)
@@ -4575,7 +4575,7 @@ void loop() {
         }
         
         // Handle web server
-#if !(defined(BOARD_OUISPY_RECON) && !defined(BOARD_OUISPY_XIAO))
+#if !(defined(BOARD_OUISPY_RECON) && (!defined(BOARD_OUISPY_XIAO) || OUISPY_EXP_FAST_USB_FLASH))
         delay(100);
 #endif
         return;
@@ -4640,7 +4640,7 @@ void loop() {
     // Update NeoPixel animation
     updateNeoPixelAnimation();
     
-#if !(defined(BOARD_OUISPY_RECON) && !defined(BOARD_OUISPY_XIAO))
+#if !(defined(BOARD_OUISPY_RECON) && (!defined(BOARD_OUISPY_XIAO) || OUISPY_EXP_FAST_USB_FLASH))
     delay(100);
 #endif
 } 

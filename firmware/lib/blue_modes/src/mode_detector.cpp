@@ -8,6 +8,7 @@
 
 // All includes from the original detector (outside namespace for correct linkage)
 #include <Arduino.h>
+#include "ouispy_exp.h"
 #include <WiFi.h>
 #include <AsyncTCP.h>
 #include <ESPAsyncWebServer.h>

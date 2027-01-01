@@ -35,6 +35,10 @@
 
 #include "mesh.h"
 #include "mesh_ota.h"
+#include "ouispy_exp.h"
+#if OUISPY_EXP_FAST_USB_FLASH
+#include "fw_codec.h"
+#endif
 #include "radio_share.h"
 #include "c5_ota.h"
 #include "rid.h"
@@ -1213,9 +1217,67 @@ static void cardputerUsb(const String &verb, const String &rest)
 }
 #endif
 
+#if OUISPY_EXP_FAST_USB_FLASH
+static bool handleFwDataLine(const char *s, bool b64)
+{
+    while (*s == ' ' || *s == '\t') s++;
+    s += b64 ? 8 : 6;
+    if (*s != ' ' && *s != '\t') {
+        Serial.println(b64 ? "ERR fwdata: bad b64" : "ERR fwdata: bad hex");
+        Serial.flush();
+        return true;
+    }
+    while (*s == ' ' || *s == '\t') s++;
+    char *endp = nullptr;
+    uint32_t off = (uint32_t)strtoul(s, &endp, 10);
+    if (endp == s || (*endp != ' ' && *endp != '\t')) {
+        Serial.println(b64 ? "ERR fwdata: bad b64" : "ERR fwdata: bad hex");
+        Serial.flush();
+        return true;
+    }
+    const char *data = endp;
+    while (*data == ' ' || *data == '\t') data++;
+    size_t dlen = strlen(data);
+    while (dlen > 0 && (data[dlen - 1] == ' ' || data[dlen - 1] == '\t' || data[dlen - 1] == '\r' || data[dlen - 1] == '\n')) {
+        dlen--;
+    }
+    static uint8_t *buf = nullptr;
+    if (!buf) {
+        buf = (uint8_t *)heap_caps_malloc(OTA_STAGE_B64_MAX, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+        if (!buf) buf = (uint8_t *)malloc(OTA_STAGE_B64_MAX);
+        if (!buf) {
+            Serial.println("ERR fwdata: out of memory");
+            Serial.flush();
+            return true;
+        }
+    }
+    int dec = dlen == 0 ? -1 : (b64 ? fw_b64_decode(data, dlen, buf, OTA_STAGE_B64_MAX) : fw_hex_decode(data, dlen, buf, 1024));
+    if (dec <= 0) {
+        Serial.println(b64 ? "ERR fwdata: bad b64" : "ERR fwdata: bad hex");
+        Serial.flush();
+        return true;
+    }
+    String err;
+    if (!otaStageData(off, buf, (uint16_t)dec, err)) {
+        Serial.printf("ERR fwdata: %s\n", err.c_str());
+        Serial.flush();
+        return true;
+    }
+    Serial.printf("OK fwdata %u\n", off + (uint32_t)dec);
+    Serial.flush();
+    return true;
+}
+#endif
+
 static bool consoleCommand(const String &line)
 {
     otaConsoleHeard();                    /* a fresh update proves itself (mesh_ota.cpp) */
+#if OUISPY_EXP_FAST_USB_FLASH
+    const char *cs = line.c_str();
+    while (*cs == ' ' || *cs == '\t') cs++;
+    if (strncmp(cs, "fwdata64 ", 9) == 0) return handleFwDataLine(cs, true);
+    if (strncmp(cs, "fwdata ", 7) == 0) return handleFwDataLine(cs, false);
+#endif
     int sp = line.indexOf(' ');
     String verb = sp < 0 ? line : line.substring(0, sp);
     String rest = sp < 0 ? String("") : line.substring(sp + 1);
@@ -1676,6 +1738,7 @@ static bool consoleCommand(const String &line)
         Serial.println("OK fwbegin");
         return true;
     }
+#if !OUISPY_EXP_FAST_USB_FLASH
     if (verb == "fwdata") {
         static uint8_t buf[1024];
         const String &hex = arg[1];
@@ -1693,6 +1756,7 @@ static bool consoleCommand(const String &line)
         Serial.flush();
         return true;
     }
+#endif
     if (verb == "fwend") {
         String err;
         uint32_t size;
@@ -1803,7 +1867,11 @@ static bool consoleCommand(const String &line)
 
 /* One console byte from a source; a whole line runs as a command, or goes
  * to the mode when the mesh layer does not claim it. */
+#if OUISPY_EXP_FAST_USB_FLASH
+struct ConsoleIn { char line[6000]; size_t n; };   /* fwdata64 carries 4 KB as base64 (~5.5 KB); allocated in PSRAM */
+#else
 struct ConsoleIn { char line[2200]; size_t n; };   /* fwdata carries 1 KB as hex */
+#endif
 static uint8_t s_lineSrc = RBM_SRC_LOCAL;          /* where the line being run came from */
 
 static void consoleByte(ConsoleIn &in, int c)
@@ -1814,6 +1882,22 @@ static void consoleByte(ConsoleIn &in, int c)
         return;
     }
     in.line[in.n] = 0;
+#if OUISPY_EXP_FAST_USB_FLASH
+    const char *p = in.line;
+    while (*p == ' ' || *p == '\t') p++;
+    if (strncmp(p, "fwdata64 ", 9) == 0) {
+        otaConsoleHeard();
+        handleFwDataLine(p, true);
+        in.n = 0;
+        return;
+    }
+    if (strncmp(p, "fwdata ", 7) == 0) {
+        otaConsoleHeard();
+        handleFwDataLine(p, false);
+        in.n = 0;
+        return;
+    }
+#endif
     String s(in.line);
     s.trim();
     /* an MCP message (JSON-RPC, one per line): answered on the link it came from */
@@ -1835,8 +1919,8 @@ static void consoleTick(void)
         Serial.printf("[MESH] %s confirmed by %u remote(s)\n", s_consoleCmdName, meshCmdAckCount(s_consoleCmdId));
         s_consoleCmdId = 0;
     }
-    /* USB and the Bluetooth console, each with its own line: PSRAM, once (4.4 KB that
-     * sat in internal RAM, which Bluetooth and Wi-Fi need); only this loop touches them */
+    /* USB and the Bluetooth console, each with its own line: PSRAM, once (4.4 KB legacy / 12 KB fast
+     * that sat in internal RAM, which Bluetooth and Wi-Fi need); only this loop touches them */
     static ConsoleIn *lines;
     if (!lines) {
         lines = (ConsoleIn *)heap_caps_calloc(2, sizeof(ConsoleIn), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
@@ -1844,7 +1928,11 @@ static void consoleTick(void)
         if (!lines) return;
     }
     ConsoleIn &usb = lines[0], &ble = lines[1];
+#if OUISPY_EXP_FAST_USB_FLASH
+    int budget = 8192;
+#else
     int budget = 4096;
+#endif
     s_lineSrc = RBM_SRC_USB;
     while (budget-- > 0 && ::Serial.available()) {
         int c = ::Serial.read();
@@ -2201,6 +2289,9 @@ void rbmesh_tick(void)
     gpsTick();
     rb_ble_tick();
     consoleTick();
+#if OUISPY_EXP_FAST_USB_FLASH
+    otaStageTick();
+#endif
 #ifdef CPZ_USB_BRIDGE
     if (cpzEnabled && !cpzRemote()) cpzClear();
 #endif

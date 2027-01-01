@@ -19,6 +19,7 @@ import 'backend.dart';
 import 'det_kinds.dart' show isSensed;
 import 'dev_intel.dart';
 import 'drone_links.dart';
+import 'exp_flags.dart';
 import 'firmware.dart';
 import 'hunt_echo.dart';
 import 'lookup.dart';
@@ -162,11 +163,12 @@ class _PlanError implements Exception {
 const noAnswer = 'no answer from the node';
 
 class _Job {
-  _Job(this.lines, this.want, this.label, {this.wants, this.silent = false});
+  _Job(this.lines, this.want, this.label, {this.wants, this.silent = false, this.customWait});
   final List<String> lines;
   final String want; // OK, CMD, RST, RFL
   final List<String>? wants; // per line, when they differ (a filter transfer)
   final String label;
+  final Duration? customWait;
 
   /// Settles without a toast: its caller says what came of it (a filter install over nodes).
   final bool silent;
@@ -176,7 +178,7 @@ class _Job {
   int _notNow = 0; // the times mfend went again for "not now"
 
   /// How long the line in flight may wait for its answer.
-  Duration get wait => const Duration(seconds: 4);
+  Duration get wait => customWait ?? const Duration(seconds: 4);
 
   /// Settles without a toast (the status reads the app makes by itself, [silent] ones).
   bool get quiet => label == 'status' || silent;
@@ -209,6 +211,7 @@ class _Job {
     }
     final ok = switch (wants?[at] ?? want) {
       'OK' => l.startsWith('OK') || l.startsWith('CMD '),
+      'OK_BLUE' => l.startsWith('OK blue '),
       'CMD' => l.startsWith('CMD '),
       'RST' => l.startsWith('RST '),
       'RFL' => l.startsWith('RFL '),
@@ -378,12 +381,20 @@ bool fwStagedIs(Map<String, dynamic> idle, int size, String sha, {required bool 
 /// SHA-256, when the line has it) is staged; not staged, `fwend` is sent once more.
 /// [onPhase] hears each step: probe, skip, begin, data, end, verify.
 class _FwStageJob extends _Job {
-  _FwStageJob(this.img, this.sha, this.progress, this.onPhase) : super(const [], 'OK', 'stage firmware');
+  _FwStageJob(this.img, this.sha, this.progress, this.onPhase, {this.usb = false})
+    : chunk = (ExpFlags.fastUsbFlash && usb) ? usbHexChunk : bleHexChunk,
+      super(const [], 'OK', 'stage firmware');
   final List<int> img;
   final String sha;
   final void Function(int done, int size)? progress;
   final void Function(String phase)? onPhase;
-  static const chunk = 512;
+  final bool usb;
+  static const bleHexChunk = 512;
+  static const usbHexChunk = 1024;
+  static const bleB64Chunk = 1024;
+  static const usbB64Max = 4096;
+  int chunk;
+  bool useB64 = false;
   String phase = 'probe'; // probe, begin, data, end, verify
   int off = 0, misses = 0, ends = 1, asks = 0;
 
@@ -412,7 +423,24 @@ class _FwStageJob extends _Job {
   }
 
   int get _end => math.min(off + chunk, img.length);
-  String _data() => 'fwdata $off ${hexOf(img.sublist(off, _end))}';
+  String _data() {
+    final slice = img.sublist(off, _end);
+    return (ExpFlags.fastUsbFlash && useB64) ? 'fwdata64 $off ${base64Encode(slice)}' : 'fwdata $off ${hexOf(slice)}';
+  }
+
+  bool _downgrade() {
+    if (!ExpFlags.fastUsbFlash) return false;
+    if (useB64) {
+      useB64 = false;
+      chunk = usb ? usbHexChunk : bleHexChunk;
+      return true;
+    }
+    if (chunk > bleHexChunk) {
+      chunk = bleHexChunk;
+      return true;
+    }
+    return false;
+  }
 
   _Step _next() {
     progress?.call(off, img.length);
@@ -429,7 +457,7 @@ class _FwStageJob extends _Job {
   @override
   _Step? reply(String l) {
     final o = _otaOf(l);
-    if (o == null && !l.startsWith('OK fw') && !l.startsWith('ERR fw')) return null;
+    if (o == null && !l.startsWith('OK fw') && !l.startsWith('ERR fw') && !(useB64 && l.startsWith('ERR usage'))) return null;
     switch (phase) {
       case 'probe':
         // the last send's report line comes first: only the idle line says what is staged
@@ -438,6 +466,16 @@ class _FwStageJob extends _Job {
           progress?.call(img.length, img.length);
           onPhase?.call('skip');
           return _staged(l, skipped: true);
+        }
+        if (ExpFlags.fastUsbFlash) {
+          final b64Cap = (o['b64'] as num?)?.toInt() ?? 0;
+          if (b64Cap >= bleHexChunk) {
+            useB64 = true;
+            chunk = usb ? math.min(b64Cap, usbB64Max) : math.min(b64Cap, bleB64Chunk);
+          } else {
+            useB64 = false;
+            chunk = usb ? usbHexChunk : bleHexChunk;
+          }
         }
         return _begin();
       case 'begin':
@@ -466,8 +504,11 @@ class _FwStageJob extends _Job {
           if (++misses > 20) return _Step.fail('the board keeps asking for byte $off');
           return _next();
         }
-        if (l.startsWith('ERR fwdata')) {
-          if (!l.contains('bad hex')) return _Step.fail(l.substring(4));
+        if (l.startsWith('ERR fwdata') || (useB64 && l.startsWith('ERR usage'))) {
+          if (!l.contains('bad b64') && !l.contains('bad hex') && !(useB64 && l.contains('usage'))) {
+            return _Step.fail(l.substring(4));
+          }
+          _downgrade();
           if (++misses > 20) return _Step.fail('the board stopped taking data at byte $off');
           return _Step.send(_data());
         }
@@ -492,6 +533,8 @@ class _FwStageJob extends _Job {
   _Step timeout() {
     switch (phase) {
       case 'probe':
+        useB64 = false;
+        chunk = bleHexChunk;
         return _begin(); // no fwstatus on this board, or it is busy: upload as ever
       case 'begin':
         return const _Step.fail('no answer to fwbegin');
@@ -502,7 +545,8 @@ class _FwStageJob extends _Job {
         _to('verify');
         return const _Step.send('fwstatus');
       default:
-        // a lost line or reply: send the same chunk again
+        // a lost line or reply: downgrade if the first chunk was rejected/dropped, then resend
+        if (off == 0) _downgrade();
         if (++misses > 20) return _Step.fail('the board stopped answering at byte $off');
         return _Step.send(_data());
     }
@@ -2216,7 +2260,14 @@ class LocalMesh implements Backend {
             ? _Job(lines, 'OK', '${fs.length} signatures', wants: wants, silent: silent)
             : _AckJob(lines, 'OK', '${fs.length} signatures', wants: wants, silent: silent, node: tgt.toUpperCase(), refused: op == 'filters_del' ? delRefused : filtersRefused);
       case 'raw':
-        return _Job([_s(a['line'])], 'OK', _s(a['line']));
+        return _Job([_s(a['line'])], 'OK', _s(a['line']), silent: a['silent'] == true);
+      case 'blue_mode':
+        if (!local) throw _PlanError('mode switching is for the board on the phone\'s link');
+        final mode = _s(a['mode']).trim();
+        if (mode.isEmpty) return null;
+        final cmd = 'blue $mode';
+        assertSingleLineCmd(cmd);
+        return _Job([cmd], 'OK_BLUE', 'mode $mode', silent: a['silent'] == true, customWait: const Duration(seconds: 6));
       case 'wipe':
         // erases the node's keys, settings, filters, logs and firmware: the caller echoes the target
         final want = id == 'all' ? 'WIPE ALL' : 'WIPE $id';
@@ -2239,7 +2290,7 @@ class LocalMesh implements Backend {
         if (img is! List<int> || img.isEmpty) throw _PlanError('no firmware image to stage');
         final sha = _s(a['sha256']).isNotEmpty ? _s(a['sha256']).toLowerCase() : sha256Hex(img);
         final p = a['progress'], ph = a['phase'];
-        return _FwStageJob(img, sha, p is void Function(int, int) ? p : null, ph is void Function(String) ? ph : null);
+        return _FwStageJob(img, sha, p is void Function(int, int) ? p : null, ph is void Function(String) ? ph : null, usb: link is UsbLink);
       case 'fw_send':
         if (local || id == 'all') throw _PlanError('pick one remote node (the home updates itself with fw_self)');
         return _FwSendJob(tgt.toUpperCase(), 'firmware to ${m.nodeName(id)}');

@@ -10,6 +10,7 @@
 #include <Arduino.h>
 #include <esp_heap_caps.h>
 
+#include "ouispy_exp.h"
 #include "rb_crash.h"
 
 void meshMacPrivacyBoot() __attribute__((weak));   /* mesh.cpp (an image with no mesh has none) */
@@ -27,10 +28,14 @@ void setup(void)
      * keeps its own, the phones' bonds stand on it). */
     if (meshMacPrivacyBoot) meshMacPrivacyBoot();
 
-    /* As the Recon (src/main.cpp): a firmware upload line (fwdata) is about 1 KB, so the
-     * receive buffer holds a few; a host that stops reading costs a line, never the loop. */
+    /* As the Recon (src/main.cpp): fwdata64 lines are up to ~5.5 KB when fast USB flash is
+     * enabled; legacy fwdata lines are ~1 KB. */
     Serial.setTxBufferSize(8192);
+#if OUISPY_EXP_FAST_USB_FLASH
+    Serial.setRxBufferSize(8192);
+#else
     Serial.setRxBufferSize(4096);
+#endif
     Serial.begin(115200);
     Serial.setTxTimeoutMs(1);
 

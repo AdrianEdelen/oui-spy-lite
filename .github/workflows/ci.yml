@@ -47,20 +47,44 @@ jobs:
             test/host/rb_buzz_lite_test.cpp -o /tmp/rb_buzz_lite_test_exp
           /tmp/rb_buzz_lite_test_exp
 
-      - name: Build ouispy firmware (Stable + Experimental)
-        working-directory: firmware/ouispy
+      - name: Run firmware codec host unit test
+        working-directory: firmware
         run: |
-          pio run -e ouispy
-          pio run -e ouispy_experimental
+          g++ -std=gnu++17 -O1 -Wall -Wextra \
+            -I lib/oui_mesh/src \
+            test/host/fw_codec_test.cpp -o /tmp/fw_codec_test
+          /tmp/fw_codec_test
 
-      - name: Validate firmware images (Stable + Experimental)
+      - name: Run mesh OTA host unit test (Stable + Experimental)
+        working-directory: firmware
+        run: |
+          for MODE in 0 1; do
+            OUT="/tmp/mesh_ota_$MODE"
+            rm -rf "$OUT" && mkdir -p "$OUT"
+            OTA_F="-std=gnu++17 -O1 -g -Wall -Wno-unused-function -Wno-format-truncation -Wno-unknown-warning-option -DOUISPY_EXPERIMENTAL=$MODE -I test/host/ota_stubs -I test/host/stubs -I lib/oui_mesh/src -I lib/recon_link/src"
+            g++ $OTA_F -DMESH_OTA_SIDE=home -c test/host/mesh_ota_test.cpp -o "$OUT/home.o"
+            g++ $OTA_F -DMESH_OTA_SIDE=node -c test/host/mesh_ota_test.cpp -o "$OUT/node.o"
+            g++ $OTA_F -DMESH_OTA_SIDE=node2 -c test/host/mesh_ota_test.cpp -o "$OUT/node2.o"
+            g++ $OTA_F -c test/host/mesh_ota_test.cpp -o "$OUT/main.o"
+            g++ "$OUT/home.o" "$OUT/node.o" "$OUT/node2.o" "$OUT/main.o" -o "$OUT/mesh_ota_test"
+            "$OUT/mesh_ota_test"
+          done
+
+      - name: Build & validate ouispy firmware (Stable)
         run: |
           TMPD="$(mktemp -d)"
           trap 'rm -rf "$TMPD"' EXIT
+          (cd firmware/ouispy && pio run -e ouispy)
           python3 tools/sync_firmware.py \
             --bin firmware/ouispy/.pio/build/ouispy/firmware.bin \
             --app-dir "$TMPD/stable-app" --dist-dir "$TMPD/stable-dist" \
             --tag ci-check --channel stable --commit "${GITHUB_SHA::7}"
+
+      - name: Build & validate ouispy firmware (Experimental)
+        run: |
+          TMPD="$(mktemp -d)"
+          trap 'rm -rf "$TMPD"' EXIT
+          (cd firmware/ouispy && pio run -e ouispy_experimental)
           python3 tools/sync_firmware.py \
             --bin firmware/ouispy/.pio/build/ouispy_experimental/firmware.bin \
             --app-dir "$TMPD/exp-app" --dist-dir "$TMPD/exp-dist" \
