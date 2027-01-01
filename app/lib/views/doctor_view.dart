@@ -3,8 +3,10 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../data/alert_catalog_gen.dart';
 import '../data/blue_modes.dart';
 import '../data/board_doctor.dart';
+import '../data/exp_flags.dart';
 import '../main.dart';
 import '../theme.dart';
 
@@ -26,6 +28,7 @@ class _DoctorViewState extends State<DoctorView> {
   bool _cycling = false;
   Timer? _cycleTimer;
   int _cycleIdx = 0;
+  List<String> _cycleIds = _cycleOrder;
 
   static const _cycleOrder = ['flock', 'police', 'glasses', 'tracker', 'drone', 'follow', 'hit'];
 
@@ -96,14 +99,27 @@ class _DoctorViewState extends State<DoctorView> {
     }
     final b = Board.I;
     if (!b.attached || !b.hasLiteFw) return;
+    List<String> ids = _cycleOrder;
+    if (ExpFlags.customAlertTones && b.buzzCats != null && b.buzzCats!.isNotEmpty) {
+      final sorted = List<BoardBuzzCat>.from(b.buzzCats!)
+        ..sort((a, z) {
+          final oa = alertCategoryById(a.id)?.uiOrder ?? 1000 + a.bit;
+          final oz = alertCategoryById(z.id)?.uiOrder ?? 1000 + z.bit;
+          final cmp = oa.compareTo(oz);
+          return cmp != 0 ? cmp : a.bit.compareTo(z.bit);
+        });
+      ids = sorted.map((c) => c.id).toList();
+    }
+    if (ids.isEmpty) return;
     setState(() {
       _cycling = true;
       _cycleIdx = 0;
+      _cycleIds = ids;
     });
-    unawaited(b.testBoardBeep(_cycleOrder[0]));
+    unawaited(b.testBoardBeep(_cycleIds[0]));
     _cycleTimer = Timer.periodic(const Duration(milliseconds: 1100), (t) {
       _cycleIdx++;
-      if (!mounted || !Board.I.attached || _cycleIdx >= _cycleOrder.length) {
+      if (!mounted || !Board.I.attached || _cycleIdx >= _cycleIds.length) {
         t.cancel();
         if (mounted) {
           setState(() {
@@ -113,7 +129,7 @@ class _DoctorViewState extends State<DoctorView> {
         }
         return;
       }
-      unawaited(Board.I.testBoardBeep(_cycleOrder[_cycleIdx]));
+      unawaited(Board.I.testBoardBeep(_cycleIds[_cycleIdx]));
     });
   }
 

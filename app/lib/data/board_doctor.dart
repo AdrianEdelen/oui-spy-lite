@@ -6,6 +6,7 @@ import 'dart:convert';
 
 import 'backend.dart';
 import 'blue_modes.dart' show Board, ouispyBlueKind, redact;
+import 'exp_flags.dart';
 import 'recon_gps.dart';
 import 'settings.dart';
 
@@ -59,6 +60,8 @@ class BoardSnapshot {
     this.wdBle1,
     this.buzzVol,
     this.buzzMask,
+    this.buzzCatCount,
+    this.buzzCatIds,
     this.buzzerOn,
     this.ledOn,
     this.blePct,
@@ -101,6 +104,8 @@ class BoardSnapshot {
   int? wdBle1;
   int? buzzVol;
   int? buzzMask;
+  int? buzzCatCount;
+  List<String>? buzzCatIds;
   bool? buzzerOn;
   bool? ledOn;
   int? blePct;
@@ -114,6 +119,26 @@ class BoardSnapshot {
 
   int? get wdWifiDelta => (wdWifi0 != null && wdWifi1 != null) ? wdWifi1! - wdWifi0! : null;
   int? get wdBleDelta => (wdBle0 != null && wdBle1 != null) ? wdBle1! - wdBle0! : null;
+
+  void applyBuzzCfg(Map<String, dynamic> j) {
+    hasLiteFields = true;
+    buzzVol = _int(j['vol']) ?? buzzVol;
+    buzzMask = _int(j['mask']) ?? buzzMask;
+    if (j.containsKey('on')) buzzerOn = _bool(j['on']);
+    final cats = j['cats'];
+    if (cats is List) {
+      final ids = <String>[];
+      for (final item in cats) {
+        if (item is Map && item['id'] is String && (item['id'] as String).isNotEmpty) {
+          ids.add(item['id'] as String);
+        }
+      }
+      if (ids.isNotEmpty) {
+        buzzCatIds = ids;
+        buzzCatCount = ids.length;
+      }
+    }
+  }
 
   void applyDiag(Map<String, dynamic> j) {
     hasDiag = true;
@@ -145,6 +170,7 @@ class BoardSnapshot {
       buzzVol = _int(j['bvol']) ?? buzzVol;
       buzzMask = _int(j['bmask']) ?? buzzMask;
     }
+    if (j.containsKey('bcats')) buzzCatCount = _int(j['bcats']) ?? buzzCatCount;
     if (j.containsKey('bon')) buzzerOn = _bool(j['bon']);
     if (j.containsKey('lon')) ledOn = _bool(j['lon']);
     blePct = _int(j['ble_pct']) ?? blePct;
@@ -166,6 +192,7 @@ class BoardSnapshot {
       buzzVol = _int(j['bvol']) ?? buzzVol;
       buzzMask = _int(j['bmask']) ?? buzzMask;
     }
+    if (j.containsKey('bcats')) buzzCatCount = _int(j['bcats']) ?? buzzCatCount;
     if (j.containsKey('bon')) buzzerOn = _bool(j['bon']);
     if (j.containsKey('lon')) ledOn = _bool(j['lon']);
     batMv = _int(j['bat_mv']) ?? batMv;
@@ -357,7 +384,10 @@ class BoardDoctor {
 
     try {
       onProgress?.call('Querying board identity...', 0.15);
-      for (final (i, cmd) in const ['status', 'diag', 'tlm', 'blescan', 'det'].indexed) {
+      final probeCmds = ExpFlags.customAlertTones
+          ? const ['status', 'diag', 'tlm', 'buzzcfg', 'blescan', 'det']
+          : const ['status', 'diag', 'tlm', 'blescan', 'det'];
+      for (final (i, cmd) in probeCmds.indexed) {
         if (i > 0) await Future<void>.delayed(const Duration(milliseconds: 80));
         await send(cmd);
       }
@@ -391,6 +421,11 @@ class BoardDoctor {
   }
 
   void _parseLine(String line, BoardSnapshot snap) {
+    if (ExpFlags.customAlertTones && line.startsWith('BUZZCFG ')) {
+      final j = _tryJson(line.substring(8));
+      if (j != null) snap.applyBuzzCfg(j);
+      return;
+    }
     if (line.startsWith('DIAG ')) {
       final j = _tryJson(line.substring(5));
       if (j != null) snap.applyDiag(j);

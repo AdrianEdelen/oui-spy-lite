@@ -57,7 +57,12 @@
 #endif
 #endif
 
+#include "ouispy_exp.h"
+
 /* ------------------------------------------------- categories & volume */
+#if OUISPY_EXP_CUSTOM_ALERT_TONES
+#include "rb_alert_catalog_gen.h"
+#else
 enum RbAlertCat : uint8_t {
     RB_CAT_HIT     = 0,
     RB_CAT_FLOCK   = 1,
@@ -69,6 +74,7 @@ enum RbAlertCat : uint8_t {
     RB_CAT_COUNT   = 7,
 };
 #define RB_CAT_MASK_ALL ((uint16_t)((1u << RB_CAT_COUNT) - 1u))
+#endif
 
 /* ------------------------------------------------------------ the switch */
 bool rb_buzz_on(void);
@@ -80,6 +86,26 @@ bool rb_buzz_set(bool on);
 /* Moves on at every set: a player that writes only on a change writes again. */
 uint32_t rb_buzz_epoch(void);
 
+#if OUISPY_EXP_CUSTOM_ALERT_TONES
+/* Hardware piezo volume (0..100, default 45) and 32-bit category mute mask (default RB_CAT_MASK_DEFAULT). */
+uint8_t rb_buzz_vol(void);
+bool rb_buzz_set_vol(uint8_t pct);
+uint32_t rb_buzz_cat_mask(void);
+bool rb_buzz_cat_on(uint8_t cat);
+bool rb_buzz_set_cat(uint8_t cat, bool on);
+bool rb_buzz_set_cat_mask(uint32_t mask);
+uint8_t rb_buzz_cat_count(void);
+const RbAlertCatDef *rb_buzz_cat_def(uint8_t cat);
+uint8_t rb_buzz_cat_priority(uint8_t cat);
+uint8_t rb_buzz_tone_count(void);
+const RbToneDef *rb_buzz_tone_def(uint8_t toneIdx);
+int rb_buzz_tone_from_name(const char *name);
+uint8_t rb_buzz_cat_tone(uint8_t cat);
+const char *rb_buzz_cat_tone_name(uint8_t cat);
+bool rb_buzz_set_cat_tone(uint8_t cat, uint8_t toneIdx);
+bool rb_buzz_reset_cat_tones(void);
+int rb_buzz_parse_seq(const char *spec, RbNote *out, uint8_t maxNotes);
+#else
 /* Hardware piezo volume (0..100, default 45) and 7-bit category mute mask (default RB_CAT_MASK_ALL). */
 uint8_t rb_buzz_vol(void);
 bool rb_buzz_set_vol(uint8_t pct);
@@ -87,6 +113,7 @@ uint16_t rb_buzz_cat_mask(void);
 bool rb_buzz_cat_on(uint8_t cat);
 bool rb_buzz_set_cat(uint8_t cat, bool on);
 bool rb_buzz_set_cat_mask(uint16_t mask);
+#endif
 uint8_t rb_buzz_classify(const char *desc, const char *match);
 int rb_buzz_cat_from_name(const char *name);
 const char *rb_buzz_cat_name(uint8_t cat);

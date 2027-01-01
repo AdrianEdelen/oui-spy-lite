@@ -221,6 +221,42 @@ void shell_sound_lost(void)
     buzzer_play(k_lost);
 }
 
+#if OUISPY_EXP_CUSTOM_ALERT_TONES
+/* Play a tone from the generated alert catalog or a bounded note sequence (scaled by rb_buzz_vol()). */
+static hl_beep_t s_dynNotes[RB_SEQ_MAX_NOTES + 1];
+
+static bool buzzer_play_notes(const RbNote *notes, uint8_t count)
+{
+    if (!notes || count == 0) return false;
+    if (count > RB_SEQ_MAX_NOTES) count = RB_SEQ_MAX_NOTES;
+    for (uint8_t i = 0; i < count; ++i) {
+        s_dynNotes[i].hz = notes[i].hz;
+        s_dynNotes[i].ms = notes[i].ms;
+    }
+    s_dynNotes[count].hz = 0;
+    s_dynNotes[count].ms = 0;
+    buzzer_play(s_dynNotes);
+    return true;
+}
+
+bool shell_sound_seq(const RbNote *notes, uint8_t count)
+{
+    if (!notes || count == 0 || count > RB_SEQ_MAX_NOTES) return false;
+    return buzzer_play_notes(notes, count);
+}
+
+void shell_sound_tone(uint8_t toneIdx)
+{
+    const RbToneDef *t = rb_buzz_tone_def(toneIdx);
+    if (!t || t->note_count == 0) return;
+    buzzer_play_notes(t->notes, t->note_count);
+}
+
+void shell_sound_cat(uint8_t cat)
+{
+    shell_sound_tone(rb_buzz_cat_tone(cat));
+}
+#else
 /* Distinct hardware piezo alert melodies per detection category (scaled by rb_buzz_vol()). */
 void shell_sound_cat(uint8_t cat)
 {
@@ -241,6 +277,7 @@ void shell_sound_cat(uint8_t cat)
     default:             buzzer_play(k_hit);     break;
     }
 }
+#endif
 
 /* No screen and no status lights here: brightness and BATTERY SAVE are the Recon's. */
 int shell_bright(void) { return 0; }

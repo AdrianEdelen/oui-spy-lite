@@ -24,6 +24,7 @@
 static_assert(OUISPY_EXPERIMENTAL == 0 || OUISPY_EXPERIMENTAL == 1, "OUISPY_EXPERIMENTAL must be 0 or 1");
 static_assert(OUISPY_EXP_PRUNE_SERVICES == OUISPY_EXPERIMENTAL, "OUISPY_EXP_PRUNE_SERVICES must default to OUISPY_EXPERIMENTAL");
 static_assert(OUISPY_EXP_DETECTOR_ONLY == OUISPY_EXPERIMENTAL, "OUISPY_EXP_DETECTOR_ONLY must default to OUISPY_EXPERIMENTAL");
+static_assert(OUISPY_EXP_CUSTOM_ALERT_TONES == OUISPY_EXPERIMENTAL, "OUISPY_EXP_CUSTOM_ALERT_TONES must default to OUISPY_EXPERIMENTAL");
 
 /* Minimal globals required by buzz_stub headers */
 BuzzNvs g_nvs;
@@ -110,7 +111,92 @@ int main() {
     assert(rb_buzz_classify("Unknown device", "RID") == RB_CAT_DRONE);
     assert(rb_buzz_classify("Generic beacon", "DEADBEEF") == RB_CAT_HIT);
 
+#if OUISPY_EXP_CUSTOM_ALERT_TONES
+    assert(rb_buzz_cat_count() == RB_CAT_COUNT);
+    assert(rb_buzz_tone_count() == RB_TONE_COUNT);
+    for (uint8_t t = 0; t < rb_buzz_tone_count(); ++t) {
+        const RbToneDef *td = rb_buzz_tone_def(t);
+        assert(td && td->id && td->label);
+        assert(rb_buzz_tone_from_name(td->id) == (int)t);
+    }
+    assert(rb_buzz_tone_from_name("nonsense") == -1);
+    assert(rb_buzz_cat_priority(RB_CAT_FOLLOW) > rb_buzz_cat_priority(RB_CAT_FLOCK));
+    assert(rb_buzz_cat_priority(RB_CAT_FLOCK) > rb_buzz_cat_priority(RB_CAT_POLICE));
+    assert(rb_buzz_classify("Camera", "B4:1E:52") == RB_CAT_FLOCK);
+    assert(rb_buzz_classify("Bridge controller", "DEADBEEF") == RB_CAT_HIT);
+    assert(rb_buzz_classify("Police gear: Genetec plate reader", "00:BF:15") == RB_CAT_FLOCK);
+    assert(rb_buzz_classify("Police gear: Vuzix CID (smart glasses, HUDs)", "060C") == RB_CAT_GLASSES);
+    assert(rb_buzz_classify("Police gear: FutureRadio X9", "AABBCC") == RB_CAT_POLICE);
+    assert(rb_buzz_classify("Wearable cam: FutureLens", "112233") == RB_CAT_GLASSES);
+    assert(rb_buzz_classify("Tracker: FutureTag", "445566") == RB_CAT_TRACKER);
+
+    /* 4. Tone assignment persistence across simulated reboot & default-key cleanup */
+    g_nvs = BuzzNvs();
+    s_loaded = false;
+    rb_buzz_load();
+    const uint8_t flockDef = rb_buzz_cat_def(RB_CAT_FLOCK)->default_tone;
+    const int trillIdx = rb_buzz_tone_from_name("quick_trill");
+    assert(trillIdx >= 0 && (uint8_t)trillIdx != flockDef);
+    assert(rb_buzz_cat_tone(RB_CAT_FLOCK) == flockDef);
+    assert(rb_buzz_set_cat_tone(RB_CAT_FLOCK, (uint8_t)trillIdx));
+    assert(rb_buzz_cat_tone(RB_CAT_FLOCK) == (uint8_t)trillIdx);
+    assert(std::strcmp(rb_buzz_cat_tone_name(RB_CAT_FLOCK), "quick_trill") == 0);
+    assert(g_nvs.str_ns["ouispy-bz"].count("t_flock") == 1);
+
+    s_loaded = false;
+    s_catToneInit = false;
+    rb_buzz_load();
+    assert(rb_buzz_cat_tone(RB_CAT_FLOCK) == (uint8_t)trillIdx);
+
+    assert(rb_buzz_set_cat_tone(RB_CAT_FLOCK, flockDef));
+    assert(g_nvs.str_ns["ouispy-bz"].count("t_flock") == 0);
+    assert(rb_buzz_cat_tone(RB_CAT_FLOCK) == flockDef);
+
+    assert(rb_buzz_set_cat_tone(RB_CAT_POLICE, rb_buzz_tone_from_name("low_chirp")));
+    assert(rb_buzz_reset_cat_tones());
+    assert(g_nvs.str_ns["ouispy-bz"].count("t_police") == 0);
+    assert(rb_buzz_cat_tone(RB_CAT_POLICE) == rb_buzz_cat_def(RB_CAT_POLICE)->default_tone);
+
+    /* 5. Legacy 16-bit cmask migration to 32-bit cmask32 */
+    g_nvs = BuzzNvs();
+    g_nvs.ns["ouispy-bz"]["cmask"] = 0x55u;
+    s_loaded = false;
+    rb_buzz_load();
+    assert(rb_buzz_cat_mask() == 0x55u);
+    assert(rb_buzz_set_cat(RB_CAT_FLOCK, false));
+    assert(g_nvs.ns["ouispy-bz"]["cmask32"] == 0x55u);
+    assert(g_nvs.ns["ouispy-bz"]["cmask"] == 0x55u);
+    assert(rb_buzz_set_cat(RB_CAT_HIT, false));
+    assert(rb_buzz_cat_mask() == 0x54u);
+    assert(g_nvs.ns["ouispy-bz"]["cmask32"] == 0x54u);
+
+    /* 6. rb_buzz_parse_seq validation */
+    RbNote notes[RB_SEQ_MAX_NOTES];
+    assert(rb_buzz_parse_seq("1400:65, 0:25, 2350:100", notes, RB_SEQ_MAX_NOTES) == 3);
+    assert(notes[0].hz == 1400 && notes[0].ms == 65);
+    assert(notes[1].hz == 0 && notes[1].ms == 25);
+    assert(notes[2].hz == 2350 && notes[2].ms == 100);
+    assert(rb_buzz_parse_seq("", notes, RB_SEQ_MAX_NOTES) == -1);
+    assert(rb_buzz_parse_seq("   ", notes, RB_SEQ_MAX_NOTES) == -1);
+    assert(rb_buzz_parse_seq("1400:65,", notes, RB_SEQ_MAX_NOTES) == -1);
+    assert(rb_buzz_parse_seq("50:100", notes, RB_SEQ_MAX_NOTES) == -1);
+    assert(rb_buzz_parse_seq("9000:100", notes, RB_SEQ_MAX_NOTES) == -1);
+    assert(rb_buzz_parse_seq("1000:5", notes, RB_SEQ_MAX_NOTES) == -1);
+    assert(rb_buzz_parse_seq("1000:1500", notes, RB_SEQ_MAX_NOTES) == -1);
+    assert(rb_buzz_parse_seq("1000:900,1000:900,1000:900,1000:400", notes, RB_SEQ_MAX_NOTES) == -1);
+    assert(rb_buzz_parse_seq("bad:100", notes, RB_SEQ_MAX_NOTES) == -1);
+    assert(rb_buzz_parse_seq("1000:100,1200:100", notes, 1) == -1);
+    assert(rb_buzz_parse_seq(
+               "440:20,440:20,440:20,440:20,440:20,440:20,440:20,440:20,"
+               "440:20,440:20,440:20,440:20,440:20,440:20,440:20,440:20,440:20",
+               notes, RB_SEQ_MAX_NOTES) == -1);
+
+    std::printf("PASS rb_buzz_lite_test (cats=%u, tones=%u, duty@1%%=%u/512, duty@45%%=%u/512, duty@100%%=%u/512)\n",
+                (unsigned)rb_buzz_cat_count(), (unsigned)rb_buzz_tone_count(),
+                (unsigned)d1, (unsigned)d45, (unsigned)d100);
+#else
     std::printf("PASS rb_buzz_lite_test (duty@1%%=%u/512, duty@45%%=%u/512, duty@100%%=%u/512)\n",
                 (unsigned)d1, (unsigned)d45, (unsigned)d100);
+#endif
     return 0;
 }

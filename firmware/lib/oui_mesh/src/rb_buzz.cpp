@@ -2,11 +2,18 @@
  * rb_buzz.cpp - the board's BUZZER switch and the one gate every sound of its piezo goes through.
  * See rb_buzz.h. Host test: test/host/buzz_test.cpp (test/host/buzz_stub models the LEDC).
  */
+#include "ouispy_exp.h"
+#if OUISPY_EXP_CUSTOM_ALERT_TONES
+#define RB_ALERT_CATALOG_IMPL
+#endif
 #include "rb_buzz.h"
 #include "rb_led.h"   /* a mode's digitalWrite to the board's LED goes through its gate */
 
 #include <Preferences.h>
 #include <ctype.h>
+#if OUISPY_EXP_CUSTOM_ALERT_TONES
+#include <stdio.h>
+#endif
 #include <stdlib.h>
 #include <string.h>
 #include "esp_timer.h"
@@ -16,20 +23,29 @@
 #include "esp_rom_gpio.h"
 #endif
 
-#define BUZZ_NS    "ouispy-bz"   /* the switch's NVS namespace and key, as every build before kept it */
-#define BUZZ_KEY   "on"
-#define BUZZ_VOL   "vol"
-#define BUZZ_CMASK "cmask"
-#define BUZZ_MODE  LEDC_LOW_SPEED_MODE
-#define BUZZ_LCH   ((ledc_channel_t)RB_BUZZ_CH)
-#define BUZZ_TIMER LEDC_TIMER_0   /* RB_BUZZ_CH's (Arduino: channel / 2 % 4) */
+#define BUZZ_NS      "ouispy-bz"   /* the switch's NVS namespace and key, as every build before kept it */
+#define BUZZ_KEY     "on"
+#define BUZZ_VOL     "vol"
+#define BUZZ_CMASK   "cmask"
+#if OUISPY_EXP_CUSTOM_ALERT_TONES
+#define BUZZ_CMASK32 "cmask32"
+#endif
+#define BUZZ_MODE    LEDC_LOW_SPEED_MODE
+#define BUZZ_LCH     ((ledc_channel_t)RB_BUZZ_CH)
+#define BUZZ_TIMER   LEDC_TIMER_0   /* RB_BUZZ_CH's (Arduino: channel / 2 % 4) */
 
 /* ------------------------------------------------------------ the switch */
 /* Read and written whole, in one order for every task and both cores (__atomic, SEQ_CST): the check
  * after a write sees a mute that came before the mute's own silencing write. */
 static bool s_on = true;
 static uint8_t s_vol = 45;
+#if OUISPY_EXP_CUSTOM_ALERT_TONES
+static uint32_t s_catMask = RB_CAT_MASK_DEFAULT;
+static uint8_t s_catTone[RB_CAT_COUNT];   /* 0xFF = catalog default_tone */
+static bool s_catToneInit;
+#else
 static uint16_t s_catMask = RB_CAT_MASK_ALL;
+#endif
 static bool s_loaded;
 static uint32_t s_epoch;
 /* Something other than rb_buzz_note set the channel up since its last note (a mode, tone()): the next
@@ -42,7 +58,54 @@ static inline void touch(void) { __atomic_store_n(&s_touched, true, __ATOMIC_SEQ
 bool rb_buzz_on(void) { return on_now(); }
 uint32_t rb_buzz_epoch(void) { return __atomic_load_n(&s_epoch, __ATOMIC_SEQ_CST); }
 uint8_t rb_buzz_vol(void) { return __atomic_load_n(&s_vol, __ATOMIC_SEQ_CST); }
+#if OUISPY_EXP_CUSTOM_ALERT_TONES
+static void cat_tones_init_defaults(void)
+{
+    if (__atomic_load_n(&s_catToneInit, __ATOMIC_SEQ_CST)) return;
+    for (uint8_t i = 0; i < RB_CAT_COUNT; ++i) {
+        __atomic_store_n(&s_catTone[i], (uint8_t)0xFF, __ATOMIC_SEQ_CST);
+    }
+    __atomic_store_n(&s_catToneInit, true, __ATOMIC_SEQ_CST);
+}
+
+static void tone_nvs_key(uint8_t cat, char out[16])
+{
+    snprintf(out, 16, "t_%s", k_rbAlertCats[cat].key);
+}
+
+uint32_t rb_buzz_cat_mask(void) { return __atomic_load_n(&s_catMask, __ATOMIC_SEQ_CST); }
+uint8_t rb_buzz_cat_count(void) { return RB_CAT_COUNT; }
+const RbAlertCatDef *rb_buzz_cat_def(uint8_t cat) { return cat < RB_CAT_COUNT ? &k_rbAlertCats[cat] : nullptr; }
+uint8_t rb_buzz_cat_priority(uint8_t cat) { return cat < RB_CAT_COUNT ? k_rbAlertCats[cat].priority : 1; }
+uint8_t rb_buzz_tone_count(void) { return RB_TONE_COUNT; }
+const RbToneDef *rb_buzz_tone_def(uint8_t toneIdx) { return toneIdx < RB_TONE_COUNT ? &k_rbTones[toneIdx] : nullptr; }
+
+int rb_buzz_tone_from_name(const char *name)
+{
+    if (!name || !*name) return -1;
+    for (uint8_t i = 0; i < RB_TONE_COUNT; ++i) {
+        if (!strcasecmp(name, k_rbTones[i].id)) return (int)i;
+    }
+    return -1;
+}
+
+uint8_t rb_buzz_cat_tone(uint8_t cat)
+{
+    if (cat >= RB_CAT_COUNT) return RB_TONE_OFF;
+    cat_tones_init_defaults();
+    uint8_t t = __atomic_load_n(&s_catTone[cat], __ATOMIC_SEQ_CST);
+    if (t == 0xFF || t >= RB_TONE_COUNT) return k_rbAlertCats[cat].default_tone;
+    return t;
+}
+
+const char *rb_buzz_cat_tone_name(uint8_t cat)
+{
+    uint8_t t = rb_buzz_cat_tone(cat);
+    return t < RB_TONE_COUNT ? k_rbTones[t].id : k_rbTones[RB_TONE_OFF].id;
+}
+#else
 uint16_t rb_buzz_cat_mask(void) { return __atomic_load_n(&s_catMask, __ATOMIC_SEQ_CST); }
+#endif
 bool rb_buzz_cat_on(uint8_t cat)
 {
     if (!on_now() || cat >= RB_CAT_COUNT) return false;
@@ -82,6 +145,158 @@ static bool str_contains_ci(const char *hay, const char *needle)
     return false;
 }
 
+#if OUISPY_EXP_CUSTOM_ALERT_TONES
+static bool str_starts_ci(const char *s, const char *prefix)
+{
+    if (!s || !prefix || !*prefix) return false;
+    while (*prefix) {
+        if (!*s || tolower((unsigned char)*s) != tolower((unsigned char)*prefix)) return false;
+        ++s;
+        ++prefix;
+    }
+    return true;
+}
+
+static void strip_sep_lower(const char *src, char *dst, size_t cap)
+{
+    if (!dst || !cap) return;
+    size_t k = 0;
+    if (src) {
+        for (const char *p = src; *p && k + 1 < cap; ++p) {
+            if (*p == ':' || *p == '-') continue;
+            dst[k++] = (char)tolower((unsigned char)*p);
+        }
+    }
+    dst[k] = '\0';
+}
+
+/* If desc begins with any category's preset prefix (e.g. "Police gear: ..."), return the body after it
+ * so cross-preset items classify by their device terms rather than their parent preset label. */
+static const char *strip_preset_prefix(const char *desc)
+{
+    if (!desc) return "";
+    for (uint8_t i = 0; i < RB_CAT_COUNT; ++i) {
+        const RbAlertCatDef &c = k_rbAlertCats[i];
+        for (uint8_t j = 0; j < c.preset_prefix_count; ++j) {
+            const char *p = c.preset_prefixes[j];
+            if (str_starts_ci(desc, p)) {
+                const char *rest = desc + strlen(p);
+                while (*rest == ' ' || *rest == '\t') ++rest;
+                return rest;
+            }
+        }
+    }
+    return desc;
+}
+
+uint8_t rb_buzz_classify(const char *desc, const char *match)
+{
+    const char *d = desc ? desc : "";
+    const char *m = match ? match : "";
+    const char *body = strip_preset_prefix(d);
+    char mNorm[64];
+    strip_sep_lower(m, mNorm, sizeof(mNorm));
+
+    /* Pass 1: exact matches, tokens (raw & colon/dash-stripped), and device terms on prefix-stripped body. */
+    for (uint8_t ord = 0; ord < RB_CAT_COUNT; ++ord) {
+        const RbAlertCatDef &c = k_rbAlertCats[k_rbClassifyOrder[ord]];
+        for (uint8_t i = 0; i < c.exact_match_count; ++i) {
+            if (!strcasecmp(m, c.exact_matches[i])) return c.id;
+        }
+        for (uint8_t i = 0; i < c.match_token_count; ++i) {
+            const char *tok = c.match_tokens[i];
+            if (str_contains_ci(m, tok) || str_contains_ci(mNorm, tok)) return c.id;
+        }
+        for (uint8_t i = 0; i < c.match_term_count; ++i) {
+            const char *term = c.match_terms[i];
+            if (str_contains_ci(body, term) || str_contains_ci(m, term)) return c.id;
+        }
+    }
+
+    /* Pass 2: preset prefix fallback so new signatures added to any preset inherit its category automatically. */
+    for (uint8_t ord = 0; ord < RB_CAT_COUNT; ++ord) {
+        const RbAlertCatDef &c = k_rbAlertCats[k_rbClassifyOrder[ord]];
+        for (uint8_t i = 0; i < c.preset_prefix_count; ++i) {
+            if (str_starts_ci(d, c.preset_prefixes[i])) return c.id;
+        }
+    }
+    return RB_CAT_HIT;
+}
+
+const char *rb_buzz_cat_name(uint8_t cat)
+{
+    if (cat < RB_CAT_COUNT) return k_rbAlertCats[cat].key;
+    return k_rbAlertCats[RB_CAT_HIT].key;
+}
+
+int rb_buzz_cat_from_name(const char *name)
+{
+    if (!name || !*name) return -1;
+    for (uint8_t i = 0; i < RB_CAT_COUNT; ++i) {
+        const RbAlertCatDef &c = k_rbAlertCats[i];
+        if (!strcasecmp(name, c.key)) return (int)c.id;
+        for (uint8_t j = 0; j < c.alias_count; ++j) {
+            if (!strcasecmp(name, c.aliases[j])) return (int)c.id;
+        }
+    }
+    return -1;
+}
+
+static bool parse_uint_token(const char **pp, uint32_t *out)
+{
+    const char *p = *pp;
+    while (*p == ' ' || *p == '\t') ++p;
+    if (!isdigit((unsigned char)*p)) return false;
+    uint32_t val = 0;
+    while (isdigit((unsigned char)*p)) {
+        uint32_t d = (uint32_t)(*p - '0');
+        if (val > 1000000u) return false;
+        val = val * 10u + d;
+        ++p;
+    }
+    *out = val;
+    *pp = p;
+    return true;
+}
+
+int rb_buzz_parse_seq(const char *spec, RbNote *out, uint8_t maxNotes)
+{
+    if (!spec || !out || !maxNotes) return -1;
+    uint8_t limit = maxNotes < RB_SEQ_MAX_NOTES ? maxNotes : RB_SEQ_MAX_NOTES;
+    const char *p = spec;
+    while (*p == ' ' || *p == '\t') ++p;
+    if (!*p) return -1;
+
+    uint8_t count = 0;
+    uint32_t totalMs = 0;
+    for (;;) {
+        if (count >= limit) return -1;
+        uint32_t hz = 0, ms = 0;
+        if (!parse_uint_token(&p, &hz)) return -1;
+        while (*p == ' ' || *p == '\t') ++p;
+        if (*p != ':') return -1;
+        ++p;
+        if (!parse_uint_token(&p, &ms)) return -1;
+        while (*p == ' ' || *p == '\t') ++p;
+
+        if (hz != 0 && (hz < RB_SEQ_MIN_HZ || hz > RB_SEQ_MAX_HZ)) return -1;
+        if (ms < RB_SEQ_MIN_MS || ms > RB_SEQ_MAX_MS) return -1;
+        if (totalMs + ms > RB_SEQ_MAX_TOTAL_MS) return -1;
+        totalMs += ms;
+
+        out[count].hz = (uint16_t)hz;
+        out[count].ms = (uint16_t)ms;
+        count++;
+
+        if (*p == '\0') break;
+        if (*p != ',') return -1;
+        ++p;
+        while (*p == ' ' || *p == '\t') ++p;
+        if (!*p) return -1;
+    }
+    return (int)count;
+}
+#else
 static bool any_ci(const char *desc, const char *match, const char *const *terms, size_t n)
 {
     for (size_t i = 0; i < n; ++i) {
@@ -149,6 +364,7 @@ int rb_buzz_cat_from_name(const char *name)
     if (!strcasecmp(name, "follow") || !strcasecmp(name, "following")) return RB_CAT_FOLLOW;
     return -1;
 }
+#endif
 
 /* The channel's duty to nothing, by IDF's own calls: Arduino's ledcWrite writes 1, not 0, on a channel
  * it never set up itself (its resolution 0 there, and 0 its "full on"). */
@@ -190,6 +406,44 @@ static void silence(void)
 void rb_buzz_load(void)
 {
     if (__atomic_exchange_n(&s_loaded, true, __ATOMIC_SEQ_CST)) return;
+#if OUISPY_EXP_CUSTOM_ALERT_TONES
+    cat_tones_init_defaults();
+    Preferences p;
+    bool on = true;
+    uint8_t vol = 45;
+    uint32_t mask = RB_CAT_MASK_DEFAULT;
+    uint8_t tones[RB_CAT_COUNT];
+    for (uint8_t i = 0; i < RB_CAT_COUNT; ++i) tones[i] = 0xFF;
+
+    if (p.begin(BUZZ_NS, true)) {   /* (no namespace yet: never set, so on, 45%, default mask/tones) */
+        on = p.getBool(BUZZ_KEY, true);
+        vol = p.getUChar(BUZZ_VOL, 45);
+        if (vol > 100) vol = 100;
+        if (p.isKey(BUZZ_CMASK32)) {
+            mask = p.getUInt(BUZZ_CMASK32, RB_CAT_MASK_DEFAULT) & RB_CAT_MASK_ALL;
+        } else if (p.isKey(BUZZ_CMASK)) {
+            uint16_t legacy = p.getUShort(BUZZ_CMASK, (uint16_t)(RB_CAT_MASK_DEFAULT & 0x7Fu));
+            mask = (((uint32_t)(legacy & 0x7Fu)) | (RB_CAT_MASK_DEFAULT & ~0x7Fu)) & RB_CAT_MASK_ALL;
+        }
+        char key[16];
+        char val[24];
+        for (uint8_t i = 0; i < RB_CAT_COUNT; ++i) {
+            tone_nvs_key(i, key);
+            if (!p.isKey(key)) continue;
+            val[0] = '\0';
+            p.getString(key, val, sizeof(val));
+            int idx = rb_buzz_tone_from_name(val);
+            if (idx >= 0) tones[i] = (uint8_t)idx;
+        }
+        p.end();
+    }
+    __atomic_store_n(&s_on, on, __ATOMIC_SEQ_CST);
+    __atomic_store_n(&s_vol, vol, __ATOMIC_SEQ_CST);
+    __atomic_store_n(&s_catMask, mask, __ATOMIC_SEQ_CST);
+    for (uint8_t i = 0; i < RB_CAT_COUNT; ++i) {
+        __atomic_store_n(&s_catTone[i], tones[i], __ATOMIC_SEQ_CST);
+    }
+#else
     Preferences p;
     bool on = true;
     uint8_t vol = 45;
@@ -204,6 +458,7 @@ void rb_buzz_load(void)
     __atomic_store_n(&s_on, on, __ATOMIC_SEQ_CST);
     __atomic_store_n(&s_vol, vol, __ATOMIC_SEQ_CST);
     __atomic_store_n(&s_catMask, mask, __ATOMIC_SEQ_CST);
+#endif
     __atomic_add_fetch(&s_epoch, 1, __ATOMIC_SEQ_CST);
 }
 
@@ -234,6 +489,73 @@ bool rb_buzz_set_vol(uint8_t pct)
     return saved;
 }
 
+#if OUISPY_EXP_CUSTOM_ALERT_TONES
+bool rb_buzz_set_cat_mask(uint32_t mask)
+{
+    mask &= RB_CAT_MASK_ALL;
+    __atomic_store_n(&s_loaded, true, __ATOMIC_SEQ_CST);
+    __atomic_store_n(&s_catMask, mask, __ATOMIC_SEQ_CST);
+    __atomic_add_fetch(&s_epoch, 1, __ATOMIC_SEQ_CST);
+    Preferences p;
+    if (!p.begin(BUZZ_NS, false)) return false;
+    bool saved32 = p.putUInt(BUZZ_CMASK32, mask) == 4;
+    bool saved16 = p.putUShort(BUZZ_CMASK, (uint16_t)(mask & 0xFFFFu)) == 2;
+    p.end();
+    return saved32 && saved16;
+}
+
+bool rb_buzz_set_cat(uint8_t cat, bool on)
+{
+    if (cat >= RB_CAT_COUNT) return false;
+    uint32_t cur = rb_buzz_cat_mask();
+    uint32_t bit = 1u << cat;
+    uint32_t next = on ? (cur | bit) : (cur & ~bit);
+    return rb_buzz_set_cat_mask(next);
+}
+
+bool rb_buzz_set_cat_tone(uint8_t cat, uint8_t toneIdx)
+{
+    if (cat >= RB_CAT_COUNT || toneIdx >= RB_TONE_COUNT) return false;
+    cat_tones_init_defaults();
+    __atomic_store_n(&s_loaded, true, __ATOMIC_SEQ_CST);
+    const bool isDefault = (toneIdx == k_rbAlertCats[cat].default_tone);
+    __atomic_store_n(&s_catTone[cat], isDefault ? (uint8_t)0xFF : toneIdx, __ATOMIC_SEQ_CST);
+    __atomic_add_fetch(&s_epoch, 1, __ATOMIC_SEQ_CST);
+    Preferences p;
+    if (!p.begin(BUZZ_NS, false)) return false;
+    char key[16];
+    tone_nvs_key(cat, key);
+    bool saved = true;
+    if (isDefault) {
+        if (p.isKey(key)) saved = p.remove(key);
+    } else {
+        const char *id = k_rbTones[toneIdx].id;
+        saved = p.putString(key, id) == strlen(id);
+    }
+    p.end();
+    return saved;
+}
+
+bool rb_buzz_reset_cat_tones(void)
+{
+    cat_tones_init_defaults();
+    __atomic_store_n(&s_loaded, true, __ATOMIC_SEQ_CST);
+    for (uint8_t i = 0; i < RB_CAT_COUNT; ++i) {
+        __atomic_store_n(&s_catTone[i], (uint8_t)0xFF, __ATOMIC_SEQ_CST);
+    }
+    __atomic_add_fetch(&s_epoch, 1, __ATOMIC_SEQ_CST);
+    Preferences p;
+    if (!p.begin(BUZZ_NS, false)) return false;
+    bool allOk = true;
+    char key[16];
+    for (uint8_t i = 0; i < RB_CAT_COUNT; ++i) {
+        tone_nvs_key(i, key);
+        if (p.isKey(key) && !p.remove(key)) allOk = false;
+    }
+    p.end();
+    return allOk;
+}
+#else
 bool rb_buzz_set_cat_mask(uint16_t mask)
 {
     mask = (uint16_t)(mask & RB_CAT_MASK_ALL);
@@ -255,6 +577,7 @@ bool rb_buzz_set_cat(uint8_t cat, bool on)
     uint16_t next = on ? (uint16_t)(cur | bit) : (uint16_t)(cur & ~bit);
     return rb_buzz_set_cat_mask(next);
 }
+#endif
 
 /* ------------------------------------------------- the modes' timer, kept */
 /* The timer as the modes last set it up (ledcSetup, ledcWriteTone, tone(), IDF's timer config or its

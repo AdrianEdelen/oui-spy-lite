@@ -1,0 +1,390 @@
+{
+  "version": 1,
+  "seq_limits": {
+    "max_notes": 16,
+    "min_hz": 100,
+    "max_hz": 8000,
+    "min_ms": 10,
+    "max_ms": 1000,
+    "max_total_ms": 3000
+  },
+  "tones": [
+    {
+      "id": "off",
+      "label": "Silent",
+      "notes": []
+    },
+    {
+      "id": "pip",
+      "label": "Single pip",
+      "notes": [
+        [1650, 80]
+      ]
+    },
+    {
+      "id": "rising_pair",
+      "label": "Rising pair",
+      "notes": [
+        [1400, 65],
+        [0, 25],
+        [2350, 85],
+        [0, 45],
+        [1400, 65],
+        [0, 25],
+        [2350, 100]
+      ]
+    },
+    {
+      "id": "hi_lo",
+      "label": "Hi-lo cadence",
+      "notes": [
+        [2150, 75],
+        [0, 25],
+        [1500, 85],
+        [0, 35],
+        [2150, 75],
+        [0, 25],
+        [1500, 95]
+      ]
+    },
+    {
+      "id": "triple_chime",
+      "label": "Triple chime",
+      "notes": [
+        [2400, 45],
+        [0, 30],
+        [2650, 45],
+        [0, 30],
+        [2900, 55]
+      ]
+    },
+    {
+      "id": "low_double",
+      "label": "Low double",
+      "notes": [
+        [1050, 75],
+        [0, 45],
+        [1050, 95]
+      ]
+    },
+    {
+      "id": "sweep_down",
+      "label": "Down sweep",
+      "notes": [
+        [2200, 60],
+        [0, 25],
+        [1750, 60],
+        [0, 25],
+        [1300, 90]
+      ]
+    },
+    {
+      "id": "escalate",
+      "label": "Escalating",
+      "notes": [
+        [1200, 65],
+        [0, 25],
+        [1600, 65],
+        [0, 25],
+        [2000, 65],
+        [0, 25],
+        [2550, 120]
+      ]
+    },
+    {
+      "id": "quick_trill",
+      "label": "Quick trill",
+      "notes": [
+        [1850, 45],
+        [0, 25],
+        [2450, 45],
+        [0, 25],
+        [1850, 70]
+      ]
+    },
+    {
+      "id": "low_chirp",
+      "label": "Low chirp",
+      "notes": [
+        [950, 60],
+        [0, 30],
+        [1350, 80]
+      ]
+    }
+  ],
+  "system_tones": {
+    "mesh": [
+      [1568, 60],
+      [1319, 60],
+      [1047, 60],
+      [1319, 60],
+      [1568, 60],
+      [2093, 150]
+    ],
+    "watch": [
+      [1760, 80],
+      [0, 40],
+      [1760, 80],
+      [0, 40],
+      [2637, 170]
+    ],
+    "nodeDown": [
+      [784, 90],
+      [587, 90],
+      [392, 200]
+    ],
+    "nodeUp": [
+      [392, 70],
+      [587, 70],
+      [784, 130]
+    ],
+    "lost": [
+      [1568, 140],
+      [1047, 140],
+      [1568, 140],
+      [1047, 140],
+      [1568, 220]
+    ]
+  },
+  "categories": [
+    {
+      "id": "hit",
+      "bit": 0,
+      "label": "Other hits",
+      "sfx": "hit",
+      "settings_key": "sndHit",
+      "ui_order": 70,
+      "priority": 10,
+      "default_on": true,
+      "default_tone": "pip",
+      "icon": "broadcast",
+      "color": "accent",
+      "aliases": ["other"],
+      "presets": ["flipper", "vehicles", "meshtastic"],
+      "preset_prefixes": ["Flipper:", "Vehicle:", "Meshtastic:"],
+      "classify_order": 99,
+      "match_terms": [],
+      "match_tokens": [],
+      "exact_matches": [],
+      "vibrate": [0, 150, 80, 150]
+    },
+    {
+      "id": "flock",
+      "bit": 1,
+      "label": "Flock / ALPR camera",
+      "sfx": "flock",
+      "settings_key": "sndFlock",
+      "ui_order": 10,
+      "priority": 60,
+      "default_on": true,
+      "default_tone": "rising_pair",
+      "icon": "videoCamera",
+      "color": "red",
+      "aliases": ["alpr"],
+      "presets": ["flock"],
+      "preset_prefixes": ["Flock / ALPR:"],
+      "classify_order": 10,
+      "match_terms": [
+        "flock",
+        "alpr",
+        "penguin",
+        "fs ext",
+        "fs-",
+        "raven",
+        "pigvision",
+        "genetec",
+        "plate reader"
+      ],
+      "match_tokens": [
+        "09c8",
+        "e8ccbb38",
+        "3100",
+        "3200",
+        "3300",
+        "3400",
+        "3500",
+        "b41e52",
+        "588e81",
+        "826bf2",
+        "00bf15",
+        "0cbf15"
+      ],
+      "exact_matches": [],
+      "vibrate": [0, 90, 55, 90, 80, 200]
+    },
+    {
+      "id": "police",
+      "bit": 2,
+      "label": "Police / body cam",
+      "sfx": "police",
+      "settings_key": "sndPolice",
+      "ui_order": 20,
+      "priority": 50,
+      "default_on": true,
+      "default_tone": "hi_lo",
+      "icon": "shieldWarning",
+      "color": "amber",
+      "aliases": ["axon"],
+      "presets": ["police", "axon", "ipro"],
+      "preset_prefixes": ["Police gear:", "Axon body cam:", "I-PRO body cam:"],
+      "classify_order": 20,
+      "match_terms": [
+        "axon",
+        "taser",
+        "motorola",
+        "i-pro",
+        "ipro",
+        "watchguard",
+        "digital ally",
+        "bodyworn",
+        "shotspotter",
+        "police",
+        "body cam",
+        "bwc"
+      ],
+      "match_tokens": [
+        "0025df",
+        "d42dc5",
+        "034d",
+        "fc81",
+        "fe6b",
+        "fe6c"
+      ],
+      "exact_matches": [],
+      "vibrate": [0, 140, 70, 140, 70, 220]
+    },
+    {
+      "id": "glasses",
+      "bit": 3,
+      "label": "Smart glasses / wearable",
+      "sfx": "glasses",
+      "settings_key": "sndGlasses",
+      "ui_order": 30,
+      "priority": 30,
+      "default_on": true,
+      "default_tone": "triple_chime",
+      "icon": "eyeglasses",
+      "color": "violet",
+      "aliases": ["wearable", "meta"],
+      "presets": ["meta", "wearables"],
+      "preset_prefixes": ["Meta glasses:", "Wearable cam:"],
+      "classify_order": 30,
+      "match_terms": [
+        "meta",
+        "ray-ban",
+        "rayban",
+        "wayfarer",
+        "oakley",
+        "spectacles",
+        "snap",
+        "even realities",
+        "vuzix",
+        "gopro",
+        "insta360",
+        "plaud",
+        "wearable",
+        "glasses"
+      ],
+      "match_tokens": [
+        "0d53",
+        "fd5f",
+        "03c2",
+        "fe45"
+      ],
+      "exact_matches": [],
+      "vibrate": [0, 60, 50, 60, 50, 120]
+    },
+    {
+      "id": "tracker",
+      "bit": 4,
+      "label": "Item tracker",
+      "sfx": "tracker",
+      "settings_key": "sndTracker",
+      "ui_order": 40,
+      "priority": 40,
+      "default_on": true,
+      "default_tone": "low_double",
+      "icon": "tag",
+      "color": "orange",
+      "aliases": ["airtag"],
+      "presets": ["trackers"],
+      "preset_prefixes": ["Tracker:"],
+      "classify_order": 40,
+      "match_terms": [
+        "airtag",
+        "find my",
+        "find hub",
+        "smarttag",
+        "tile",
+        "chipolo",
+        "pebblebee",
+        "dult",
+        "tracker",
+        "airpods"
+      ],
+      "match_tokens": [
+        "004c:1219",
+        "feaa:4",
+        "fd5a",
+        "fd59",
+        "feed",
+        "feec",
+        "fcb2"
+      ],
+      "exact_matches": [],
+      "vibrate": [0, 60, 60, 60, 60, 60, 120, 300]
+    },
+    {
+      "id": "drone",
+      "bit": 5,
+      "label": "Drone (Remote ID)",
+      "sfx": "drone",
+      "settings_key": "sndDrone",
+      "ui_order": 60,
+      "priority": 20,
+      "default_on": true,
+      "default_tone": "sweep_down",
+      "icon": "drone",
+      "color": "sky",
+      "aliases": ["rid"],
+      "presets": ["drones"],
+      "preset_prefixes": ["Drone:"],
+      "classify_order": 50,
+      "match_terms": [
+        "drone",
+        "remote id",
+        "dji",
+        "skydio",
+        "parrot",
+        "teal"
+      ],
+      "match_tokens": [
+        "fffa",
+        "08aa"
+      ],
+      "exact_matches": ["rid"],
+      "vibrate": [0, 300, 120, 300, 120, 300]
+    },
+    {
+      "id": "follow",
+      "bit": 6,
+      "label": "Following you",
+      "sfx": "follow",
+      "settings_key": "sndFollow",
+      "ui_order": 50,
+      "priority": 70,
+      "default_on": true,
+      "default_tone": "escalate",
+      "icon": "warning",
+      "color": "red",
+      "aliases": ["following"],
+      "presets": [],
+      "preset_prefixes": [],
+      "classify_order": 98,
+      "match_terms": [],
+      "match_tokens": [],
+      "exact_matches": [],
+      "vibrate": [0, 110, 60, 110, 60, 110, 60, 350]
+    }
+  ]
+}

@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:ouispy_mesh/data/backend.dart';
 import 'package:ouispy_mesh/data/board_doctor.dart';
+import 'package:ouispy_mesh/data/exp_flags.dart';
 
 void main() {
   test('1. disconnected board fails link, skips board checks, checks phone GPS', () async {
@@ -184,5 +185,49 @@ void main() {
     expect(rById['wifi_rf']!.summary, contains('reset'));
     expect(rById['ble_rf']!.status, DoctorStatus.warn);
     expect(rById['ble_rf']!.summary, contains('reset'));
+  });
+
+  test('6. BUZZCFG dynamic categories parse when customAlertTones is enabled', () async {
+    final console = StreamController<ConsoleLine>.broadcast();
+    final sent = <String>[];
+    final doc = BoardDoctor(
+      attached: () => true,
+      transport: () => 'USB',
+      send: (cmd) async {
+        sent.add(cmd);
+        if (cmd == 'buzzcfg') {
+          Timer(
+            const Duration(milliseconds: 5),
+            () => console.add(ConsoleLine(
+              1,
+              'board',
+              'BUZZCFG {"v":1,"vol":55,"on":1,"mask":255,"tones":[{"id":"off","label":"Silent"},{"id":"pip","label":"Single pip"}],"cats":['
+              '{"id":"hit","label":"Other hits","bit":0,"on":1,"tone":"pip","default_tone":"pip"},'
+              '{"id":"custom8","label":"Custom 8","bit":7,"on":1,"tone":"pip","default_tone":"pip"}]}',
+            )),
+          );
+        }
+        return true;
+      },
+      consoleStream: () => console.stream,
+      initialFw: 'Jan01 00:00:00U',
+      initialNodeId: 'A1B2C3',
+      initialMode: 'detector',
+      initialKind: 'ouispyblue',
+      sampleDuration: Duration.zero,
+      probeTimeout: const Duration(milliseconds: 40),
+    );
+    final rep = await doc.run();
+    await console.close();
+    if (ExpFlags.customAlertTones) {
+      expect(sent, contains('buzzcfg'));
+      expect(rep.snapshot.buzzVol, 55);
+      expect(rep.snapshot.buzzMask, 255);
+      expect(rep.snapshot.buzzCatCount, 2);
+      expect(rep.snapshot.buzzCatIds, ['hit', 'custom8']);
+    } else {
+      expect(sent, isNot(contains('buzzcfg')));
+      expect(rep.snapshot.buzzCatCount, isNull);
+    }
   });
 }
