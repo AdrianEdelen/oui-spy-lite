@@ -8,11 +8,11 @@ Streamlined 3-tab Android app and patched ESP32-S3 firmware for the regular 2-PC
 
 ## Repository Layout
 
-- [`app/`](app/) — Flutter Android app (`com.ouispy.lite`, label **OUI-SPY Lite**, `0.3.0`), with built-in GitHub Releases firmware fetching + bundled offline fallback.
+- [`app/`](app/) — Flutter Android app (`com.ouispy.lite`, label **OUI-SPY Lite**), with built-in GitHub Releases firmware fetching + bundled offline fallback.
 - [`firmware/`](firmware/) — Patched PlatformIO firmware (`ouispyblue` target for Seeed XIAO ESP32-S3) and host C++ tests (`firmware/test/host/rb_buzz_lite_test.cpp`).
 - [`tools/sync_firmware.py`](tools/sync_firmware.py) — Validates a compiled `ouispyblue` ESP32-S3 binary and syncs it into `app/assets/firmware/` and `dist/`.
 - [`tools/ouispy_doctor.py`](tools/ouispy_doctor.py) — Standalone USB serial diagnostic CLI (auto-detects ESP32-S3 VID `0x303A`, replay/JSON/strict modes, optional beep tests).
-- [`.github/workflows/`](.github/workflows/) — Automated CI (`ci.yml`) and tagged release pipelines (`release.yml`).
+- [`.github/workflows/`](.github/workflows/) — Automated CI (`ci.yml`), rolling experimental pre-release (`experimental.yml`), and tagged CalVer release pipelines (`release.yml`).
 
 ---
 
@@ -70,7 +70,7 @@ g++ -std=gnu++17 -O1 -Wall -Wextra -I test/host/buzz_stub -I lib/oui_mesh/src te
 cd ouispy
 pio run
 cd ../..
-python3 tools/sync_firmware.py --tag v0.2.0
+python3 tools/sync_firmware.py --tag v2027.1.0
 python3 tools/test_ouispy_doctor.py
 ```
 
@@ -84,7 +84,7 @@ flutter build apk --release --split-per-abi
 ```
 
 ### Automated Releases & Android Signing Secrets
-Push any `v*` tag (e.g. `git tag v0.1.0 && git push origin v0.1.0`) or manually run the **Release** workflow in GitHub Actions. It compiles and tests the firmware, bundles the fresh binary into the app, runs `flutter analyze` + `flutter test`, builds split (`arm64`, `armv7`) and universal APKs + `SHA256SUMS.txt`, and publishes all assets directly to GitHub Releases.
+Push any CalVer `vYYYY.M.MICRO` tag (e.g. `git tag v2027.1.0 && git push origin v2027.1.0`) or manually run the **Release** workflow in GitHub Actions. It compiles and tests the firmware, bundles the fresh binary into the app, runs `flutter analyze` + `flutter test`, builds split (`arm64`, `armv7`) and universal APKs + `SHA256SUMS.txt`, and publishes all assets directly to GitHub Releases.
 
 To sign CI APKs consistently so future releases upgrade in place without uninstalling, add these optional repository secrets:
 - `ANDROID_KEYSTORE_B64` (base64-encoded `.jks`/`.p12` keystore)
@@ -98,7 +98,7 @@ Without those secrets, CI falls back to debug signing.
 - **Single branch (`main`):** Both Stable and Experimental build from `main` using zero-cost compile-time flags — no separate long-lived branch or syncing required.
   - Flutter app flags live in [`app/lib/data/exp_flags.dart`](app/lib/data/exp_flags.dart) (`ExpFlags` / `isExperimentalBuild`, tree-shaken out of Stable APKs).
   - ESP32-S3 firmware flags live in [`firmware/lib/oui_mesh/src/ouispy_exp.h`](firmware/lib/oui_mesh/src/ouispy_exp.h) (`OUISPY_EXPERIMENTAL` / `OUISPY_EXP_*`, stripped by the preprocessor in `[env:ouispy]` and enabled in `[env:ouispy_experimental]`).
-- **Stable (`v*` tags):** Publishes `OUI-SPY Lite` (`com.ouispy.lite`) and `[env:ouispy]` firmware as the **Latest** GitHub Release with experimental flags disabled.
+- **Stable (CalVer `vYYYY.M.MICRO` tags, e.g. `v2027.1.0`):** Publishes `OUI-SPY Lite` (`com.ouispy.lite`) and `[env:ouispy]` firmware as the **Latest** GitHub Release with experimental flags disabled.
 - **Experimental (rolling pre-release):** `.github/workflows/experimental.yml` runs on pushes to `main` (ignoring pure doc edits) or manual `workflow_dispatch` (including from PR branches), skips unchanged commits, builds with `APP_CHANNEL=experimental` and `-DOUISPY_EXPERIMENTAL=1`, and updates a single rolling **Pre-release** (`experimental`) without affecting **Latest**.
 - **Side-by-side Android installs:** Experimental APKs install as **`OUI-SPY Lite Experimental`** (`com.ouispy.lite.experimental`) with a monotonic timestamp `versionCode`, keeping Stable app data separate.
 - **In-app firmware switching:** Both Stable and Experimental builds expose **Stable / Experimental** switching inside **Settings → OUI-SPY Board → OUI-SPY Lite Firmware**.
