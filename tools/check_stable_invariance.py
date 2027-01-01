@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
-"""Check that exp/* and feat/* PRs do not alter Stable firmware or app output."""
+"""Check that PRs and pushes to main do not alter Stable firmware or app output."""
 
 from __future__ import annotations
 
 import argparse
+from dataclasses import dataclass
+import json
 import re
 import subprocess
 import sys
@@ -19,14 +21,29 @@ TARGET_SECTIONS = (
 PROTECTED_APP_FILES = frozenset({
     "app/android/app/src/main/AndroidManifest.xml",
     "app/android/app/build.gradle.kts",
+    "app/android/build.gradle.kts",
+    "app/android/settings.gradle.kts",
     "app/pubspec.yaml",
     "app/pubspec.lock",
 })
+
+EXP_FLAG_PATH = "app/lib/data/exp_flags.dart"
+EXP_FLAG_ADD_RE = re.compile(
+    r"^\s*static\s+const\s+bool\s+[A-Za-z_][A-Za-z0-9_]*\s*=\s*isExperimentalBuild;\s*$"
+)
 
 READELF_SEC_RE = re.compile(
     r"^\s*(?:\[\s*\d+\]\s+)?(\.[A-Za-z0-9_.-]+)\s+\S+\s+[0-9a-fA-F]+\s+[0-9a-fA-F]+\s+([0-9a-fA-F]+)"
 )
 HUNK_RE = re.compile(r"^@@ .* @@")
+
+
+@dataclass(frozen=True)
+class DiffHunk:
+    """Added and removed lines (without leading '+' / '-') for a single diff hunk."""
+
+    added: list[str]
+    removed: list[str]
 
 
 def parse_nm_output(text: str) -> list[tuple[str, str]]:
@@ -99,8 +116,6 @@ def compare_elf_snapshots(
 def _is_always_allowed(path: str, status: str) -> bool:
     if path.startswith("app/test/"):
         return True
-    if path == "app/lib/data/exp_flags.dart":
-        return True
     if path.startswith("app/lib/data/") and path.endswith("_gen.dart"):
         return True
     if path.startswith("app/android/app/src/experimental/") or path.startswith("app/android/app/src/rc/"):
@@ -125,28 +140,55 @@ def _has_exp_guard_marker(line: str) -> bool:
     return "ExpFlags." in line or "isExperimentalBuild" in line or "// exp-only:" in line
 
 
-def parse_diff_hunks(diff_text: str) -> list[list[str]]:
-    """Extract added lines (without leading '+') grouped by diff hunk."""
-    hunks: list[list[str]] = []
-    cur: list[str] | None = None
+def parse_diff_hunks(diff_text: str) -> list[DiffHunk]:
+    """Extract added and removed lines grouped by diff hunk."""
+    hunks: list[DiffHunk] = []
+    cur: DiffHunk | None = None
     for raw in diff_text.splitlines():
         if HUNK_RE.match(raw):
             if cur is not None:
                 hunks.append(cur)
-            cur = []
+            cur = DiffHunk(added=[], removed=[])
             continue
-        if cur is not None and raw.startswith("+") and not raw.startswith("+++"):
-            cur.append(raw[1:])
+        if cur is None:
+            continue
+        if raw.startswith("+") and not raw.startswith("+++"):
+            cur.added.append(raw[1:])
+        elif raw.startswith("-") and not raw.startswith("---"):
+            cur.removed.append(raw[1:])
     if cur is not None:
         hunks.append(cur)
     return hunks
 
 
+def _check_exp_flags_hunks(status: str, hunks: list[DiffHunk]) -> list[str]:
+    if status == "D":
+        return [
+            f"{EXP_FLAG_PATH} (D): deleting {EXP_FLAG_PATH} alters Stable "
+            "(explicit user approval + 'allow-stable-change' label required)."
+        ]
+    violations: list[str] = []
+    for idx, hunk in enumerate(hunks, start=1):
+        removed_code = [ln for ln in hunk.removed if _is_code_line(ln)]
+        if removed_code:
+            violations.append(
+                f"{EXP_FLAG_PATH} hunk #{idx}: deleting or modifying existing flag definitions alters Stable "
+                "(only adding 'static const bool <name> = isExperimentalBuild;' is allowed without 'allow-stable-change')."
+            )
+        for ln in hunk.added:
+            if _is_code_line(ln) and not EXP_FLAG_ADD_RE.match(ln):
+                violations.append(
+                    f"{EXP_FLAG_PATH} hunk #{idx}: added line '{ln.strip()}' is not a valid experimental flag "
+                    "(must match 'static const bool <name> = isExperimentalBuild;' or apply 'allow-stable-change')."
+                )
+    return violations
+
+
 def check_app_diff_entries(
     name_status_entries: list[tuple[str, str]],
-    diff_hunks_by_path: dict[str, list[list[str]]],
+    diff_hunks_by_path: dict[str, list[DiffHunk]],
 ) -> list[str]:
-    """Validate changed app/ files against Stable-invariance rules for exp/* and feat/* PRs."""
+    """Validate all changed app/ files against strict Stable-invariance rules."""
     violations: list[str] = []
 
     for status, path in name_status_entries:
@@ -155,57 +197,99 @@ def check_app_diff_entries(
         if _is_always_allowed(path, status):
             continue
 
+        if path == EXP_FLAG_PATH:
+            violations.extend(_check_exp_flags_hunks(status, diff_hunks_by_path.get(path, [])))
+            continue
+
         if path in PROTECTED_APP_FILES:
             violations.append(
-                f"{path} ({status}): protected Stable app/build file cannot be modified on exp/* or feat/* PRs "
+                f"{path} ({status}): protected Stable app/build file cannot be modified "
                 "(use app/android/app/src/experimental/AndroidManifest.xml for experimental manifest additions, "
-                "or apply the 'allow-stable-change' label if intentional)."
+                "or obtain explicit user approval and apply the 'allow-stable-change' label)."
             )
             continue
 
-        if status == "D" and (path.startswith("app/lib/") or path.startswith("app/android/app/src/main/")):
+        if status == "D":
             violations.append(
-                f"{path} (D): deleting existing files under app/lib/ or app/android/app/src/main/ alters Stable "
-                "(gate behind ExpFlags or use a chore/* / graduate/* branch / 'allow-stable-change' label)."
+                f"{path} (D): deleting existing files under app/ alters Stable "
+                "(gate behind ExpFlags or obtain explicit user approval and apply the 'allow-stable-change' label)."
             )
             continue
 
-        if path.startswith("app/android/app/src/main/kotlin/"):
+        if path.startswith("app/android/app/src/main/kotlin/") and status in ("A", "M", "T", "R", "C"):
             hunks = diff_hunks_by_path.get(path, [])
             if not hunks:
                 violations.append(
-                    f"{path} ({status}): modifying existing Kotlin code requires '// exp-only:' on every added code hunk "
+                    f"{path} ({status}): modifying or adding Kotlin code requires '// exp-only:' on every changed code hunk "
                     "(or apply the 'allow-stable-change' label)."
                 )
                 continue
-            for idx, lines in enumerate(hunks, start=1):
-                code_lines = [ln for ln in lines if _is_code_line(ln)]
-                if not code_lines:
+            for idx, hunk in enumerate(hunks, start=1):
+                added_code = [ln for ln in hunk.added if _is_code_line(ln)]
+                removed_code = [ln for ln in hunk.removed if _is_code_line(ln)]
+                if not added_code and not removed_code:
                     continue
-                if not any("// exp-only:" in ln for ln in lines):
+                if not any("// exp-only:" in ln for ln in hunk.added):
                     violations.append(
-                        f"{path} hunk #{idx}: added Kotlin code is missing '// exp-only:' marker "
+                        f"{path} hunk #{idx}: changed Kotlin code is missing '// exp-only:' marker "
                         "(or apply the 'allow-stable-change' label if intentional)."
                     )
             continue
 
         if path.startswith("app/lib/") and path.endswith(".dart") and status in ("M", "T", "R", "C"):
             hunks = diff_hunks_by_path.get(path, [])
-            added_all = [ln for lines in hunks for ln in lines]
-            added_code = [ln for ln in added_all if _is_code_line(ln)]
-            if added_code and not any(_has_exp_guard_marker(ln) for ln in added_all):
-                violations.append(
-                    f"{path} ({status}): modified existing Dart file without referencing 'ExpFlags.', "
-                    "'isExperimentalBuild', or '// exp-only:' (gate the change or apply 'allow-stable-change')."
-                )
+            for idx, hunk in enumerate(hunks, start=1):
+                added_code = [ln for ln in hunk.added if _is_code_line(ln)]
+                removed_code = [ln for ln in hunk.removed if _is_code_line(ln)]
+                if not added_code and not removed_code:
+                    continue
+                if not any(_has_exp_guard_marker(ln) for ln in hunk.added):
+                    violations.append(
+                        f"{path} hunk #{idx}: changed existing Dart code without referencing 'ExpFlags.', "
+                        "'isExperimentalBuild', or '// exp-only:' in added lines "
+                        "(gate the change or apply 'allow-stable-change')."
+                    )
             continue
+
+        violations.append(
+            f"{path} ({status}): non-experimental app/ modification alters Stable "
+            "(use a channel overlay under app/android/app/src/experimental/ or app/android/app/src/rc/, "
+            "or obtain explicit user approval and apply the 'allow-stable-change' label)."
+        )
 
     return violations
 
 
-def _git_name_status(base: str, head: str) -> list[tuple[str, str]]:
+def all_commits_approved_by_label(
+    commits_pulls: list[list[dict]],
+    label: str = "allow-stable-change",
+) -> bool:
+    """Return True iff every commit has at least one merged PR carrying `label`."""
+    if not commits_pulls:
+        return False
+    for pulls in commits_pulls:
+        approved = False
+        for pr in pulls:
+            if not pr.get("merged_at"):
+                continue
+            labels = pr.get("labels") or []
+            if any(isinstance(lbl, dict) and lbl.get("name") == label for lbl in labels):
+                approved = True
+                break
+        if not approved:
+            return False
+    return True
+
+
+def _diff_spec(base: str, head: str, diff_mode: str) -> str:
+    if diff_mode == "two-dot":
+        return f"{base}..{head}"
+    return f"{base}...{head}"
+
+
+def _git_name_status(base: str, head: str, diff_mode: str = "three-dot") -> list[tuple[str, str]]:
     proc = subprocess.run(
-        ["git", "diff", "--name-status", f"{base}...{head}", "--", "app/"],
+        ["git", "diff", "--name-status", _diff_spec(base, head, diff_mode), "--", "app/"],
         check=True,
         capture_output=True,
         text=True,
@@ -229,9 +313,9 @@ def _git_name_status(base: str, head: str) -> list[tuple[str, str]]:
     return entries
 
 
-def _git_diff_hunks(base: str, head: str, path: str) -> list[list[str]]:
+def _git_diff_hunks(base: str, head: str, path: str, diff_mode: str = "three-dot") -> list[DiffHunk]:
     proc = subprocess.run(
-        ["git", "diff", "-U0", f"{base}...{head}", "--", path],
+        ["git", "diff", "-U0", _diff_spec(base, head, diff_mode), "--", path],
         check=True,
         capture_output=True,
         text=True,
@@ -277,7 +361,7 @@ def cmd_elf_compare(args: argparse.Namespace) -> int:
             print(f"  - {item}", file=sys.stderr)
         print(
             "Wrap new/changed firmware code behind #if OUISPY_EXP_* (defaulting to OUISPY_EXPERIMENTAL), "
-            "or apply the 'allow-stable-change' PR label if intentional.",
+            "or obtain explicit user approval and apply the 'allow-stable-change' PR label.",
             file=sys.stderr,
         )
         return 1
@@ -291,16 +375,27 @@ def cmd_elf_compare(args: argparse.Namespace) -> int:
 
 
 def cmd_app_diff(args: argparse.Namespace) -> int:
-    entries = _git_name_status(args.base, args.head)
-    hunks_by_path: dict[str, list[list[str]]] = {}
+    entries = _git_name_status(args.base, args.head, diff_mode=args.diff_mode)
+    hunks_by_path: dict[str, list[DiffHunk]] = {}
     for status, path in entries:
-        if status in ("M", "T", "R", "C") and (
-            path.startswith("app/android/app/src/main/kotlin/")
-            or (path.startswith("app/lib/") and path.endswith(".dart"))
-        ):
-            hunks_by_path[path] = _git_diff_hunks(args.base, args.head, path)
+        needs_hunks = (
+            (path == EXP_FLAG_PATH and status != "D")
+            or (path.startswith("app/android/app/src/main/kotlin/") and status in ("A", "M", "T", "R", "C"))
+            or (path.startswith("app/lib/") and path.endswith(".dart") and status in ("M", "T", "R", "C"))
+        )
+        if needs_hunks:
+            hunks_by_path[path] = _git_diff_hunks(args.base, args.head, path, diff_mode=args.diff_mode)
 
     violations = check_app_diff_entries(entries, hunks_by_path)
+    if args.audit_only:
+        if violations:
+            print("AUDIT (allow-stable-change override active):")
+            for v in violations:
+                print(f"  - {v}")
+        else:
+            print("AUDIT: no Stable app changes detected.")
+        return 0
+
     if violations:
         print("FAIL: Stable app invariance check failed:", file=sys.stderr)
         for v in violations:
@@ -308,6 +403,14 @@ def cmd_app_diff(args: argparse.Namespace) -> int:
         return 1
 
     print(f"PASS: Stable app diff guard ({len(entries)} app/ entries checked)")
+    return 0
+
+
+def cmd_check_push_override(args: argparse.Namespace) -> int:
+    raw = sys.stdin.read().strip()
+    commits_pulls = json.loads(raw) if raw else []
+    ok = all_commits_approved_by_label(commits_pulls, label=args.label)
+    print("true" if ok else "false")
     return 0
 
 
@@ -322,10 +425,19 @@ def main(argv: list[str] | None = None) -> int:
     elf_p.add_argument("--readelf", required=True)
     elf_p.set_defaults(func=cmd_elf_compare)
 
-    app_p = sub.add_parser("app-diff", help="Verify app/ diffs are gated for exp/* and feat/* PRs")
+    app_p = sub.add_parser("app-diff", help="Verify app/ diffs strictly preserve Stable")
     app_p.add_argument("--base", required=True)
     app_p.add_argument("--head", required=True)
+    app_p.add_argument("--diff-mode", choices=("three-dot", "two-dot"), default="three-dot")
+    app_p.add_argument("--audit-only", action="store_true")
     app_p.set_defaults(func=cmd_app_diff)
+
+    push_p = sub.add_parser(
+        "check-push-override",
+        help="Check stdin JSON of per-commit PR lists for merged override label approval",
+    )
+    push_p.add_argument("--label", default="allow-stable-change")
+    push_p.set_defaults(func=cmd_check_push_override)
 
     args = ap.parse_args(argv)
     return args.func(args)

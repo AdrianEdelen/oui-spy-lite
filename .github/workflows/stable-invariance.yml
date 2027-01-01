@@ -1,0 +1,245 @@
+name: Stable Invariance Guard
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    types: [opened, synchronize, reopened, labeled, unlabeled]
+  workflow_dispatch:
+
+concurrency:
+  group: stable-invariance-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  stable-invariance:
+    name: Stable Invariance Guard
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Resolve base/head and override policy
+        id: policy
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          EVENT_NAME: ${{ github.event_name }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_ALLOW_STABLE: ${{ contains(github.event.pull_request.labels.*.name, 'allow-stable-change') }}
+          BEFORE_SHA: ${{ github.event.before }}
+          HEAD_SHA_ENV: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          SKIP_ALL=false
+          ALLOW_STABLE=false
+
+          if [ "$EVENT_NAME" = "pull_request" ]; then
+            BASE_SHA="$PR_BASE_SHA"
+            HEAD_SHA="HEAD"
+            DIFF_MODE="three-dot"
+            if [ "$PR_ALLOW_STABLE" = "true" ]; then
+              ALLOW_STABLE=true
+            fi
+          else
+            HEAD_SHA="$HEAD_SHA_ENV"
+            DIFF_MODE="two-dot"
+            BASE_SHA="$BEFORE_SHA"
+            if [ -z "$BASE_SHA" ] || [ "$BASE_SHA" = "0000000000000000000000000000000000000000" ] || ! git cat-file -e "${BASE_SHA}^{commit}" 2>/dev/null; then
+              BASE_SHA="$(git rev-parse "${HEAD_SHA}~1" 2>/dev/null || echo "")"
+            fi
+
+            if [ -z "$BASE_SHA" ]; then
+              echo "Root commit detected; nothing to compare."
+              SKIP_ALL=true
+            else
+              COMMITS="$(git rev-list --first-parent "${BASE_SHA}..${HEAD_SHA}")"
+              if [ -z "$COMMITS" ]; then
+                echo "No commits between $BASE_SHA and $HEAD_SHA; nothing to compare."
+                SKIP_ALL=true
+              else
+                TMP_PR="$(mktemp)"
+                trap 'rm -f "$TMP_PR"' EXIT
+                : > "$TMP_PR"
+                while IFS= read -r c; do
+                  [ -z "$c" ] && continue
+                  gh api "repos/${GITHUB_REPOSITORY}/commits/${c}/pulls" >> "$TMP_PR"
+                  echo >> "$TMP_PR"
+                done <<< "$COMMITS"
+                ALLOW_STABLE="$(jq -s '.' "$TMP_PR" | python3 tools/check_stable_invariance.py check-push-override --label allow-stable-change)"
+              fi
+            fi
+          fi
+
+          if [ "$SKIP_ALL" = "false" ]; then
+            if [ "$DIFF_MODE" = "two-dot" ]; then
+              RANGE="${BASE_SHA}..${HEAD_SHA}"
+            else
+              RANGE="${BASE_SHA}...${HEAD_SHA}"
+            fi
+            GUARD_CHANGED="$(git diff --name-only "$RANGE" -- .github/workflows/stable-invariance.yml tools/check_stable_invariance.py || true)"
+            if [ -n "$GUARD_CHANGED" ]; then
+              {
+                echo "### Warning: Stable Invariance Guard Self-Modification"
+                echo "This change modifies guard policy files and requires careful human review:"
+                while IFS= read -r f; do
+                  [ -n "$f" ] && echo "- \`$f\`"
+                done <<< "$GUARD_CHANGED"
+                echo ""
+              } >> "$GITHUB_STEP_SUMMARY"
+            fi
+          fi
+
+          echo "base_sha=$BASE_SHA" >> "$GITHUB_OUTPUT"
+          echo "head_sha=$HEAD_SHA" >> "$GITHUB_OUTPUT"
+          echo "diff_mode=$DIFF_MODE" >> "$GITHUB_OUTPUT"
+          echo "allow_stable=$ALLOW_STABLE" >> "$GITHUB_OUTPUT"
+          echo "skip_all=$SKIP_ALL" >> "$GITHUB_OUTPUT"
+          echo "Policy: event=$EVENT_NAME diff_mode=$DIFF_MODE base=$BASE_SHA head=$HEAD_SHA allow_stable=$ALLOW_STABLE skip_all=$SKIP_ALL"
+
+      - name: Check Stable app/ invariance
+        if: steps.policy.outputs.skip_all != 'true'
+        env:
+          BASE_SHA: ${{ steps.policy.outputs.base_sha }}
+          HEAD_SHA: ${{ steps.policy.outputs.head_sha }}
+          DIFF_MODE: ${{ steps.policy.outputs.diff_mode }}
+          ALLOW_STABLE: ${{ steps.policy.outputs.allow_stable }}
+        run: |
+          set -euo pipefail
+          if [ "$ALLOW_STABLE" = "true" ]; then
+            OUT="$(python3 tools/check_stable_invariance.py app-diff --base "$BASE_SHA" --head "$HEAD_SHA" --diff-mode "$DIFF_MODE" --audit-only)"
+            echo "$OUT"
+            {
+              echo "### Stable Invariance App Audit (\`allow-stable-change\` override active)"
+              echo '```text'
+              echo "$OUT"
+              echo '```'
+              echo ""
+            } >> "$GITHUB_STEP_SUMMARY"
+          else
+            python3 tools/check_stable_invariance.py app-diff --base "$BASE_SHA" --head "$HEAD_SHA" --diff-mode "$DIFF_MODE"
+          fi
+
+      - name: Check if firmware sources changed
+        id: fw_diff
+        if: steps.policy.outputs.skip_all != 'true'
+        env:
+          BASE_SHA: ${{ steps.policy.outputs.base_sha }}
+          HEAD_SHA: ${{ steps.policy.outputs.head_sha }}
+          DIFF_MODE: ${{ steps.policy.outputs.diff_mode }}
+          ALLOW_STABLE: ${{ steps.policy.outputs.allow_stable }}
+        run: |
+          set -euo pipefail
+          if [ "$DIFF_MODE" = "two-dot" ]; then
+            RANGE="${BASE_SHA}..${HEAD_SHA}"
+          else
+            RANGE="${BASE_SHA}...${HEAD_SHA}"
+          fi
+          FW_FILES="$(git diff --name-only "$RANGE" -- firmware/ ':!firmware/test/' || true)"
+          if [ -n "$FW_FILES" ]; then
+            if [ "$ALLOW_STABLE" = "true" ]; then
+              {
+                echo "### Stable Invariance Firmware Audit (\`allow-stable-change\` override active)"
+                echo "Changed firmware files (ELF compare bypassed by override):"
+                while IFS= read -r f; do
+                  [ -n "$f" ] && echo "- \`$f\`"
+                done <<< "$FW_FILES"
+                echo ""
+              } >> "$GITHUB_STEP_SUMMARY"
+              echo "run_elf=false" >> "$GITHUB_OUTPUT"
+            else
+              echo "run_elf=true" >> "$GITHUB_OUTPUT"
+            fi
+          else
+            echo "run_elf=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Cache PlatformIO
+        if: steps.fw_diff.outputs.run_elf == 'true'
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.platformio
+            ~/.cache/pip
+          key: pio-${{ runner.os }}-${{ hashFiles('firmware/common.ini', 'firmware/ouispy/platformio.ini') }}
+          restore-keys: |
+            pio-${{ runner.os }}-
+
+      - name: Restore PlatformIO libdeps
+        if: steps.fw_diff.outputs.run_elf == 'true'
+        uses: actions/cache/restore@v4
+        with:
+          path: firmware/ouispy/.pio/libdeps
+          key: pio-libdeps-${{ runner.os }}-${{ hashFiles('firmware/common.ini', 'firmware/ouispy/platformio.ini') }}
+          restore-keys: |
+            pio-libdeps-${{ runner.os }}-
+
+      - name: Restore ccache
+        if: steps.fw_diff.outputs.run_elf == 'true'
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/.ccache
+          key: pio-ccache-${{ runner.os }}-${{ hashFiles('firmware/common.ini', 'firmware/ouispy/platformio.ini') }}-${{ github.sha }}
+          restore-keys: |
+            pio-ccache-${{ runner.os }}-${{ hashFiles('firmware/common.ini', 'firmware/ouispy/platformio.ini') }}-
+            pio-ccache-${{ runner.os }}-
+
+      - name: Ensure ccache is installed
+        if: steps.fw_diff.outputs.run_elf == 'true'
+        run: command -v ccache >/dev/null 2>&1 || (sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends ccache)
+
+      - name: Install PlatformIO
+        if: steps.fw_diff.outputs.run_elf == 'true'
+        run: pip install --upgrade platformio
+
+      - name: Compare base vs head Stable ESP32-S3 ELF
+        if: steps.fw_diff.outputs.run_elf == 'true'
+        env:
+          BASE_SHA: ${{ steps.policy.outputs.base_sha }}
+          HEAD_SHA: ${{ steps.policy.outputs.head_sha }}
+          CCACHE_MAXSIZE: '256M'
+          CCACHE_COMPRESS: '1'
+          CCACHE_NOHASHDIR: '1'
+        run: |
+          set -euo pipefail
+          trap 'git worktree remove --force /tmp/base-wt >/dev/null 2>&1 || true; git worktree remove --force /tmp/head-wt >/dev/null 2>&1 || true' EXIT
+
+          if [ "$HEAD_SHA" = "HEAD" ]; then
+            (cd firmware/ouispy && pio run -e ouispy)
+            cp firmware/ouispy/.pio/build/ouispy/firmware.elf /tmp/head-ouispy.elf
+          else
+            git worktree add --detach /tmp/head-wt "$HEAD_SHA"
+            if [ -d firmware/ouispy/.pio/libdeps ]; then
+              mkdir -p /tmp/head-wt/firmware/ouispy/.pio
+              cp -a firmware/ouispy/.pio/libdeps /tmp/head-wt/firmware/ouispy/.pio/libdeps
+            fi
+            (cd /tmp/head-wt/firmware/ouispy && pio run -e ouispy)
+            cp /tmp/head-wt/firmware/ouispy/.pio/build/ouispy/firmware.elf /tmp/head-ouispy.elf
+          fi
+
+          git worktree add --detach /tmp/base-wt "$BASE_SHA"
+          if [ -d firmware/ouispy/.pio/libdeps ]; then
+            mkdir -p /tmp/base-wt/firmware/ouispy/.pio
+            cp -a firmware/ouispy/.pio/libdeps /tmp/base-wt/firmware/ouispy/.pio/libdeps
+          fi
+          (cd /tmp/base-wt/firmware/ouispy && pio run -e ouispy)
+          cp /tmp/base-wt/firmware/ouispy/.pio/build/ouispy/firmware.elf /tmp/base-ouispy.elf
+          ccache -s || true
+
+          NM_BIN="$(find "$HOME/.platformio" -name xtensa-esp32s3-elf-nm -type f | head -n 1)"
+          test -n "$NM_BIN"
+          READELF_BIN="$(command -v readelf || find "$HOME/.platformio" -name xtensa-esp32s3-elf-readelf -type f | head -n 1)"
+          test -n "$READELF_BIN"
+          python3 tools/check_stable_invariance.py elf-compare \
+            --base-elf /tmp/base-ouispy.elf \
+            --head-elf /tmp/head-ouispy.elf \
+            --nm "$NM_BIN" \
+            --readelf "$READELF_BIN"
