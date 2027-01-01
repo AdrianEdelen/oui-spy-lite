@@ -63,14 +63,14 @@ jobs:
       - name: Run firmware host unit test
         working-directory: firmware
         run: |
-          g++ -std=gnu++17 -O1 -Wall -Wextra \
+          g++ -std=gnu++17 -O1 -Wall -Wextra -DOUISPY_EXPERIMENTAL=0 \
             -I test/host/buzz_stub -I lib/oui_mesh/src \
             test/host/rb_buzz_lite_test.cpp -o /tmp/rb_buzz_lite_test
           /tmp/rb_buzz_lite_test
 
       - name: Build ouispy firmware
         working-directory: firmware/ouispy
-        run: pio run
+        run: pio run -e ouispy
 
       - name: Sync firmware into app assets and dist/
         env:

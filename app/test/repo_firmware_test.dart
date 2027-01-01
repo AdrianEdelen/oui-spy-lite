@@ -25,11 +25,18 @@ void main() {
     if (tmpDir.existsSync()) tmpDir.deleteSync(recursive: true);
   });
 
-  RepoFwService makeService(http.Client client, {String repo = 'AdrianEdelen/oui-spy-lite', String token = ''}) => RepoFwService(
+  RepoFwService makeService(
+    http.Client client, {
+    String repo = 'AdrianEdelen/oui-spy-lite',
+    FwChannel channel = FwChannel.stable,
+    String token = '',
+  }) => RepoFwService(
     client: client,
     cacheDir: () async => tmpDir,
     readRepo: () async => repo,
     writeRepo: (_) async {},
+    readChannel: () async => channel,
+    writeChannel: (_) async {},
     readToken: () async => token,
     writeToken: (_) async {},
   );
@@ -323,7 +330,7 @@ void main() {
     expect(Secrets.plainFallback, isFalse);
   });
 
-  test('nightly channel fetches /releases/tags/nightly, parses channel/commit, and caches metadata', () async {
+  test('experimental channel fetches /releases/tags/experimental, parses channel/commit, and caches metadata', () async {
     final manifestJson = jsonEncode({
       'kind': 'ouispyblue',
       'file': 'ouispyblue-lite.bin',
@@ -332,27 +339,27 @@ void main() {
       'build': 'Dec 31 2026 21:59:23',
       'chip': 9,
       'elf': '5cd69d0b',
-      'tag': 'nightly',
-      'channel': 'nightly',
+      'tag': 'experimental',
+      'channel': 'experimental',
       'commit': '95f158a',
     });
     final client = MockClient((req) async {
-      if (req.url.toString() == 'https://api.github.com/repos/AdrianEdelen/oui-spy-lite/releases/tags/nightly') {
+      if (req.url.toString() == 'https://api.github.com/repos/AdrianEdelen/oui-spy-lite/releases/tags/experimental') {
         return http.Response(
           jsonEncode({
-            'tag_name': 'nightly',
+            'tag_name': 'experimental',
             'prerelease': true,
-            'html_url': 'https://github.com/AdrianEdelen/oui-spy-lite/releases/tag/nightly',
+            'html_url': 'https://github.com/AdrianEdelen/oui-spy-lite/releases/tag/experimental',
             'assets': [
               {
                 'name': 'firmware-manifest.json',
                 'size': manifestJson.length,
-                'browser_download_url': 'https://github.com/AdrianEdelen/oui-spy-lite/releases/download/nightly/firmware-manifest.json',
+                'browser_download_url': 'https://github.com/AdrianEdelen/oui-spy-lite/releases/download/experimental/firmware-manifest.json',
               },
               {
                 'name': 'ouispyblue-lite.bin',
                 'size': realBinBytes.length,
-                'browser_download_url': 'https://github.com/AdrianEdelen/oui-spy-lite/releases/download/nightly/ouispyblue-lite.bin',
+                'browser_download_url': 'https://github.com/AdrianEdelen/oui-spy-lite/releases/download/experimental/ouispyblue-lite.bin',
               },
             ],
           }),
@@ -369,33 +376,33 @@ void main() {
     });
 
     final svc = makeService(client);
-    final rel = await svc.checkLatest(channel: FwChannel.nightly);
+    final rel = await svc.checkLatest(channel: FwChannel.experimental);
     expect(rel, isNotNull);
-    expect(rel!.tag, 'nightly');
-    expect(rel.channel, 'nightly');
+    expect(rel!.tag, 'experimental');
+    expect(rel.channel, 'experimental');
     expect(rel.commit, '95f158a');
     expect(rel.isPrerelease, isTrue);
 
     await svc.downloadAndVerify(rel);
     final cached = await svc.loadCached();
     expect(cached, isNotNull);
-    expect(cached!.meta['channel'], 'nightly');
+    expect(cached!.meta['channel'], 'experimental');
     expect(cached.meta['commit'], '95f158a');
-    expect(RepoFwService.formatCachedTag(cached.meta), 'nightly (95f158a)');
+    expect(RepoFwService.formatCachedTag(cached.meta), 'experimental (95f158a)');
   });
 
-  test('nightly channel 404 falls back to first non-draft prerelease or returns null when only stable exist', () async {
+  test('experimental channel 404 falls back to first non-draft prerelease or returns null when only stable exist', () async {
     final manifestJson = jsonEncode({
       'kind': 'ouispyblue',
       'file': 'ouispyblue-lite.bin',
       'size': realBinBytes.length,
       'sha256': realSha,
       'tag': 'v0.4.0-rc.1',
-      'channel': 'nightly',
+      'channel': 'experimental',
       'commit': 'abcdef1',
     });
     final clientWithPre = MockClient((req) async {
-      if (req.url.path.endsWith('/releases/tags/nightly')) return http.Response('Not Found', 404);
+      if (req.url.path.endsWith('/releases/tags/experimental')) return http.Response('Not Found', 404);
       if (req.url.path.endsWith('/releases')) {
         return http.Response(
           jsonEncode([
@@ -425,13 +432,13 @@ void main() {
       if (req.url.path.endsWith('/firmware-manifest.json')) return http.Response(manifestJson, 200);
       return http.Response('unexpected ${req.url}', 500);
     });
-    final rel = await makeService(clientWithPre).checkLatest(channel: FwChannel.nightly);
+    final rel = await makeService(clientWithPre).checkLatest(channel: FwChannel.experimental);
     expect(rel, isNotNull);
     expect(rel!.tag, 'v0.4.0-rc.1');
     expect(rel.isPrerelease, isTrue);
 
     final clientStableOnly = MockClient((req) async {
-      if (req.url.path.endsWith('/releases/tags/nightly')) return http.Response('Not Found', 404);
+      if (req.url.path.endsWith('/releases/tags/experimental')) return http.Response('Not Found', 404);
       if (req.url.path.endsWith('/releases')) {
         return http.Response(
           jsonEncode([
@@ -442,23 +449,23 @@ void main() {
       }
       return http.Response('unexpected ${req.url}', 500);
     });
-    expect(await makeService(clientStableOnly).checkLatest(channel: FwChannel.nightly), isNull);
+    expect(await makeService(clientStableOnly).checkLatest(channel: FwChannel.experimental), isNull);
   });
 
-  test('nightly channel 403 rate limit falls back to direct nightly firmware-manifest.json', () async {
+  test('experimental channel 403 rate limit falls back to direct experimental firmware-manifest.json', () async {
     final client = MockClient((req) async {
       if (req.url.host == 'api.github.com') return http.Response('rate limit exceeded', 403);
-      if (req.url.toString() == 'https://github.com/AdrianEdelen/oui-spy-lite/releases/download/nightly/firmware-manifest.json') {
+      if (req.url.toString() == 'https://github.com/AdrianEdelen/oui-spy-lite/releases/download/experimental/firmware-manifest.json') {
         return http.Response(
           jsonEncode({
-            'tag': 'nightly',
+            'tag': 'experimental',
             'file': 'ouispyblue-lite.bin',
             'size': realBinBytes.length,
             'sha256': realSha,
             'build': 'Dec 31 2026 21:59:23',
             'chip': 9,
             'elf': '5cd69d0b',
-            'channel': 'nightly',
+            'channel': 'experimental',
             'commit': '95f158a',
           }),
           200,
@@ -466,16 +473,16 @@ void main() {
       }
       return http.Response('unexpected ${req.url}', 500);
     });
-    final rel = await makeService(client).checkLatest(channel: FwChannel.nightly);
+    final rel = await makeService(client).checkLatest(channel: FwChannel.experimental);
     expect(rel, isNotNull);
-    expect(rel!.tag, 'nightly');
-    expect(rel.channel, 'nightly');
+    expect(rel!.tag, 'experimental');
+    expect(rel.channel, 'experimental');
     expect(rel.commit, '95f158a');
     expect(rel.isPrerelease, isTrue);
-    expect(rel.assetUrl.toString(), 'https://github.com/AdrianEdelen/oui-spy-lite/releases/download/nightly/ouispyblue-lite.bin');
+    expect(rel.assetUrl.toString(), 'https://github.com/AdrianEdelen/oui-spy-lite/releases/download/experimental/ouispyblue-lite.bin');
   });
 
-  test('getChannel and setChannel persist via injected hooks', () async {
+  test('getChannel, setChannel, fromWire, and ExpFlags alignment', () async {
     var stored = FwChannel.stable;
     final svc = RepoFwService(
       cacheDir: () async => tmpDir,
@@ -483,9 +490,13 @@ void main() {
       writeChannel: (c) async => stored = c,
     );
     expect(await svc.getChannel(), FwChannel.stable);
-    await svc.setChannel(FwChannel.nightly);
-    expect(await svc.getChannel(), FwChannel.nightly);
-    expect(RepoFwService.formatCachedTag({'tag': 'nightly', 'commit': '95f158a1234'}), 'nightly (95f158a)');
+    await svc.setChannel(FwChannel.experimental);
+    expect(await svc.getChannel(), FwChannel.experimental);
+    expect(FwChannel.fromWire('experimental'), FwChannel.experimental);
+    expect(FwChannel.fromWire('stable'), FwChannel.stable);
+    expect(RepoFwService.formatCachedTag({'tag': 'experimental', 'commit': '95f158a1234'}), 'experimental (95f158a)');
     expect(RepoFwService.formatCachedTag({'tag': 'v0.3.0', 'commit': '95f158a'}), 'v0.3.0');
+    expect(ExpFlags.enabled, isExperimentalBuild);
+    expect(defaultFwChannel, isExperimentalBuild ? FwChannel.experimental : FwChannel.stable);
   });
 }

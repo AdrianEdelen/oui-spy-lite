@@ -9,18 +9,18 @@ import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'blue_modes.dart' show ouispyBlueKind;
+import 'exp_flags.dart';
 import 'firmware.dart';
 import 'secrets.dart';
 import 'updater.dart' show appVersion;
 import 'whole_file.dart' show writeWhole;
 
+export 'exp_flags.dart';
+
 const liteDefaultRepo = 'AdrianEdelen/oui-spy-lite';
 const liteRepoPrefKey = 'lite_fw_repo';
 const liteChannelPrefKey = 'lite_fw_channel';
 const liteTokenSecretKey = 'lite_gh_token';
-const appBuildChannel = String.fromEnvironment('APP_CHANNEL', defaultValue: 'stable');
-const appBuildSha = String.fromEnvironment('APP_BUILD_SHA', defaultValue: '');
-const bool isNightlyBuild = appBuildChannel == 'nightly';
 const _maxManifestBytes = 256 * 1024;
 const _maxFirmwareBytes = 4 * 1024 * 1024; // 4 MB safety cap (OTA slot is 3.2 MB)
 final _repoPat = RegExp(r'^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$');
@@ -29,7 +29,7 @@ final _commitPat = RegExp(r'^[0-9a-fA-F]{7,40}$');
 
 enum FwChannel {
   stable('stable', 'Stable'),
-  nightly('nightly', 'Nightly');
+  experimental('experimental', 'Experimental');
 
   const FwChannel(this.wire, this.label);
   final String wire;
@@ -37,12 +37,12 @@ enum FwChannel {
 
   static FwChannel? fromWire(String? raw) => switch (raw?.trim().toLowerCase()) {
     'stable' => FwChannel.stable,
-    'nightly' => FwChannel.nightly,
+    'experimental' => FwChannel.experimental,
     _ => null,
   };
 }
 
-FwChannel get defaultFwChannel => isNightlyBuild ? FwChannel.nightly : FwChannel.stable;
+FwChannel get defaultFwChannel => isExperimentalBuild ? FwChannel.experimental : FwChannel.stable;
 
 /// HTTPS strictly to GitHub hosts on standard port 443 with no userInfo.
 bool isAllowedGithubUri(Uri u) {
@@ -166,7 +166,7 @@ class RepoFwService {
     final tag = '${meta['tag'] ?? ''}'.trim();
     final commit = '${meta['commit'] ?? ''}'.trim();
     if (tag.isEmpty) return '';
-    if (tag == 'nightly' && _commitPat.hasMatch(commit)) {
+    if (tag == 'experimental' && _commitPat.hasMatch(commit)) {
       final short = commit.length > 7 ? commit.substring(0, 7) : commit;
       return '$tag ($short)';
     }
@@ -213,7 +213,7 @@ class RepoFwService {
       }
       final req = http.Request('GET', cur)..followRedirects = false;
       req.headers['Accept'] = accept;
-      req.headers['User-Agent'] = 'OUI-SPY-Lite/$appVersion${isNightlyBuild ? '-nightly' : ''}';
+      req.headers['User-Agent'] = 'OUI-SPY-Lite/$appVersion${isExperimentalBuild ? '-experimental' : ''}';
       if (hop == 0 && token.isNotEmpty && cur.host.toLowerCase() == 'api.github.com') {
         req.headers['Authorization'] = 'Bearer $token';
       }
@@ -247,10 +247,10 @@ class RepoFwService {
     final ch = channel ?? await getChannel();
     final repo = await getRepo();
     final token = await getToken();
-    final isNightly = ch == FwChannel.nightly;
+    final isExp = ch == FwChannel.experimental;
     final apiUri = Uri.https(
       'api.github.com',
-      isNightly ? '/repos/$repo/releases/tags/nightly' : '/repos/$repo/releases/latest',
+      isExp ? '/repos/$repo/releases/tags/experimental' : '/repos/$repo/releases/latest',
     );
     final res = await _sendGithubGet(apiUri, token: token, accept: 'application/vnd.github+json');
 
@@ -267,8 +267,8 @@ class RepoFwService {
     if ((res.statusCode == 403 || res.statusCode == 429) && token.isEmpty) {
       return _checkDirectSite(
         repo,
-        manifestPath: isNightly
-            ? '/$repo/releases/download/nightly/firmware-manifest.json'
+        manifestPath: isExp
+            ? '/$repo/releases/download/experimental/firmware-manifest.json'
             : '/$repo/releases/latest/download/firmware-manifest.json',
         fallbackChannel: ch.wire,
       );
@@ -278,7 +278,7 @@ class RepoFwService {
       final listUri = Uri.https(
         'api.github.com',
         '/repos/$repo/releases',
-        {'per_page': isNightly ? '15' : '10'},
+        {'per_page': isExp ? '15' : '10'},
       );
       final lr = await _sendGithubGet(listUri, token: token, accept: 'application/vnd.github+json');
       if (lr.statusCode == 200) {
@@ -288,7 +288,7 @@ class RepoFwService {
           for (final item in list) {
             if (item is! Map) continue;
             if (item['draft'] == true) continue;
-            if (isNightly) {
+            if (isExp) {
               if (item['prerelease'] != true) continue;
             } else {
               if (item['prerelease'] == true && !includePrereleases) continue;
@@ -355,7 +355,7 @@ class RepoFwService {
       releaseUrl: 'https://github.com/$repo/releases/tag/$tag',
       channel: ch,
       commit: commit,
-      isPrerelease: ch == 'nightly',
+      isPrerelease: ch == 'experimental',
     );
   }
 
@@ -408,7 +408,7 @@ class RepoFwService {
     int? size = (fwAsset['size'] as num?)?.toInt();
     String build = '';
     String elf = '';
-    String channel = isPrerelease ? 'nightly' : fallbackChannel;
+    String channel = isPrerelease ? 'experimental' : fallbackChannel;
     String commit = '';
 
     if (manifestAsset != null) {
