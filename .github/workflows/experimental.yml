@@ -447,7 +447,7 @@ jobs:
             local did
             did="$(gh api "repos/${GITHUB_REPOSITORY}/releases?per_page=20" \
               --jq ".[] | select(.draft == true and .tag_name == \"${DRAFT_TAG}\") | .id" 2>/dev/null | head -n 1 || true)"
-            if [ -n "$did" ]; then
+            if [[ "$did" =~ ^[0-9]+$ ]]; then
               gh api -X DELETE "repos/${GITHUB_REPOSITORY}/releases/${did}" >/dev/null 2>&1 || true
             fi
           }
@@ -464,17 +464,45 @@ jobs:
 
           NEW_ID="$(gh api "repos/${GITHUB_REPOSITORY}/releases?per_page=20" \
             --jq ".[] | select(.draft == true and .tag_name == \"${DRAFT_TAG}\") | .id" | head -n 1)"
-          test -n "$NEW_ID"
-
-          OLD_ID="$(gh api "repos/${GITHUB_REPOSITORY}/releases/tags/experimental" --jq '.id' 2>/dev/null || true)"
-          if [ -n "$OLD_ID" ]; then
-            gh api -X DELETE "repos/${GITHUB_REPOSITORY}/releases/${OLD_ID}"
+          if ! [[ "$NEW_ID" =~ ^[0-9]+$ ]]; then
+            echo "ERROR: could not resolve numeric draft release ID for ${DRAFT_TAG}: ${NEW_ID}" >&2
+            exit 1
           fi
 
-          gh api -X PATCH "repos/${GITHUB_REPOSITORY}/releases/${NEW_ID}" \
-            -f tag_name="experimental" \
-            -f target_commitish="$BUILD_SHA" \
-            -F draft=false \
-            -F prerelease=true \
-            -f make_latest="false" \
-            --jq '{id, tag_name, name, draft, prerelease, published_at}'
+          OLD_ID=""
+          if OLD_CANDIDATE="$(gh api "repos/${GITHUB_REPOSITORY}/releases/tags/experimental" --jq '.id // empty' 2>/dev/null)"; then
+            if [[ "$OLD_CANDIDATE" =~ ^[0-9]+$ ]]; then
+              OLD_ID="$OLD_CANDIDATE"
+            fi
+          fi
+          if [ -n "$OLD_ID" ]; then
+            gh api -X DELETE "repos/${GITHUB_REPOSITORY}/releases/${OLD_ID}" >/dev/null
+            sleep 1
+          fi
+
+          PUBLISHED=false
+          PUB_OUT="$(mktemp)"
+          for attempt in 1 2 3; do
+            if gh api -X PATCH "repos/${GITHUB_REPOSITORY}/releases/${NEW_ID}" \
+              -f tag_name="experimental" \
+              -f target_commitish="$BUILD_SHA" \
+              -F draft=false \
+              -F prerelease=true \
+              -f make_latest="false" > "$PUB_OUT"; then
+              jq '{id, tag_name, name, draft, prerelease, published_at}' "$PUB_OUT" 2>/dev/null || cat "$PUB_OUT"
+              PUBLISHED=true
+              break
+            fi
+            echo "PATCH attempt ${attempt} failed; checking state and retrying..." >&2
+            sleep $((attempt * 2))
+            if LIVE_ID="$(gh api "repos/${GITHUB_REPOSITORY}/releases/tags/experimental" --jq '.id // empty' 2>/dev/null)" && [ "$LIVE_ID" = "$NEW_ID" ]; then
+              echo "Release ${NEW_ID} is already live as experimental."
+              PUBLISHED=true
+              break
+            fi
+          done
+          rm -f "$PUB_OUT"
+          if [ "$PUBLISHED" != "true" ]; then
+            echo "ERROR: failed to publish experimental release ${NEW_ID} after retries" >&2
+            exit 1
+          fi
